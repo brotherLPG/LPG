@@ -1411,6 +1411,168 @@ async function pendingMoneyFor(accountId) {
   return roundMoney(outflow);
 }
 
+async function totalPendingAccountOutflow() {
+  const ids = new Set();
+  const collect = (row, kind) => {
+    const current = postedMoney(rowRecord(row), kind);
+    const baseline = row.syncStatus === 'synced' ? current : postedMoney(row.moneyBaseline, kind);
+    if (current.accountId) ids.add(String(current.accountId));
+    if (baseline.accountId) ids.add(String(baseline.accountId));
+  };
+  for (const row of await allExpenses()) collect(row, 'expense');
+  for (const row of await allAssets()) collect(row, 'asset');
+  for (const row of await allMaintenanceRecords()) collect(row, 'maintenance');
+  let total = 0;
+  for (const id of ids) total += await pendingMoneyFor(id);
+  return roundMoney(total);
+}
+
+function outwardAccountTransaction(record, kind) {
+  if (kind === 'expense') {
+    const amount = roundMoney(record.expenseAmount);
+    return {
+      _id: record._id,
+      source: 'expense',
+      sourceId: record._id,
+      transactionNumber: record.expenseNumber,
+      transactionDate: record.paymentDate || record.expenseDate,
+      direction: 'outward',
+      directionLabel: 'Expense (Outward)',
+      paymentType: 'expense',
+      paymentTypeLabel: 'Expense',
+      partyName: record.vendorPayeeName || record.categoryName || '',
+      partyCode: record.categoryCode || '',
+      amount,
+      inwardAmount: 0,
+      outwardAmount: amount,
+      paymentMethod: record.paymentMethod,
+      paymentMethodLabel: record.paymentMethodLabel || record.paymentMethod || '',
+      referenceNumber: record.referenceNumber || '',
+      remarks: record.expenseDescription || '',
+      status: record.expenseStatus,
+      statusLabel: record.expenseStatusLabel || 'Paid',
+      provisional: true,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+  if (kind === 'asset') {
+    const amount = roundMoney(record.purchaseCostAmount);
+    return {
+      _id: record._id,
+      source: 'asset',
+      sourceId: record._id,
+      transactionNumber: record.assetCode,
+      transactionDate: record.purchaseDate || record.createdAt,
+      direction: 'outward',
+      directionLabel: 'Asset Purchase (Outward)',
+      paymentType: 'asset',
+      paymentTypeLabel: 'Asset Purchase',
+      partyName: record.assetName || '',
+      partyCode: record.assetCode || '',
+      amount,
+      inwardAmount: 0,
+      outwardAmount: amount,
+      paymentMethod: record.paymentMethod,
+      paymentMethodLabel: record.paymentMethod || '',
+      referenceNumber: record.serialNumber || '',
+      remarks: record.locationName || '',
+      status: 'posted',
+      statusLabel: 'Posted',
+      provisional: true,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+  const amount = roundMoney(record.maintenanceCostAmount);
+  return {
+    _id: record._id,
+    source: 'maintenance',
+    sourceId: record._id,
+    transactionNumber: record.maintenanceNumber,
+    transactionDate: record.maintenanceDate || record.createdAt,
+    direction: 'outward',
+    directionLabel: 'Maintenance (Outward)',
+    paymentType: 'maintenance',
+    paymentTypeLabel: 'Maintenance',
+    partyName: record.assetId?.assetName || '',
+    partyCode: record.assetId?.assetCode || '',
+    amount,
+    inwardAmount: 0,
+    outwardAmount: amount,
+    paymentMethod: record.paymentMethod,
+    paymentMethodLabel: record.paymentMethod || '',
+    referenceNumber: '',
+    remarks: record.workPerformed || record.problemDescription || '',
+    status: 'posted',
+    statusLabel: 'Posted',
+    provisional: true,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+async function unsyncedAccountPostings(accountId) {
+  const rows = [];
+  const take = (row, kind) => {
+    if (row.serverId || row.syncStatus === 'synced') return;
+    const record = rowRecord(row);
+    const posted = postedMoney(record, kind);
+    if (!posted.amount || !sameParty(posted.accountId, accountId)) return;
+    rows.push(outwardAccountTransaction(record, kind));
+  };
+  for (const row of await allExpenses()) take(row, 'expense');
+  for (const row of await allAssets()) take(row, 'asset');
+  for (const row of await allMaintenanceRecords()) take(row, 'maintenance');
+  return rows.sort((left, right) => new Date(right.transactionDate || right.createdAt || 0) - new Date(left.transactionDate || left.createdAt || 0));
+}
+
+async function withPendingAccountLedger(data, accountId) {
+  if (!data?.summary) return data;
+  const cut = await pendingMoneyFor(accountId);
+  const fresh = await unsyncedAccountPostings(accountId);
+  const freshAmount = roundMoney(fresh.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+  const summary = {
+    ...data.summary,
+    currentBalanceAmount: roundMoney((Number(data.summary.currentBalanceAmount) || 0) - cut),
+    totalOutward: roundMoney((Number(data.summary.totalOutward) || 0) + freshAmount),
+    netMovement: roundMoney((Number(data.summary.netMovement) || 0) - freshAmount),
+    outwardCount: (Number(data.summary.outwardCount) || 0) + fresh.length,
+    transactionCount: (Number(data.summary.transactionCount) || 0) + fresh.length,
+  };
+  const latest = fresh[0];
+  const latestAt = latest ? new Date(latest.transactionDate || latest.createdAt || 0).getTime() : 0;
+  const currentAt = summary.lastTransactionDate ? new Date(summary.lastTransactionDate).getTime() : 0;
+  if (latest && latestAt >= currentAt) {
+    summary.lastTransactionAmount = latest.amount;
+    summary.lastTransactionDate = latest.transactionDate;
+    summary.lastTransactionNumber = latest.transactionNumber;
+    summary.lastTransactionDirection = 'outward';
+    summary.lastTransactionDirectionLabel = latest.directionLabel;
+  }
+  const account = data.account ? {
+    ...data.account,
+    currentBalanceAmount: roundMoney((Number(data.account.currentBalanceAmount) || 0) - cut),
+  } : data.account;
+  return { ...data, account, summary };
+}
+
+async function withPendingAccountTransactions(data, accountId, params) {
+  const fresh = await unsyncedAccountPostings(accountId);
+  if (!fresh.length || !data) return data;
+  const page = Number(params.page || 1);
+  const total = (Number(data.pagination?.total) || (data.items || []).length) + fresh.length;
+  if (page !== 1) {
+    return { ...data, pagination: { ...data.pagination, total } };
+  }
+  const covered = new Set(fresh.map((item) => String(item._id)));
+  return {
+    ...data,
+    items: [...fresh, ...(data.items || []).filter((item) => !covered.has(String(item._id)))],
+    pagination: { ...data.pagination, total },
+  };
+}
+
 async function adjustAccountMoney(items) {
   if (!Array.isArray(items)) return items;
   const known = new Map();
@@ -1584,6 +1746,19 @@ async function expenseCategoryChoices() {
         label: item.categoryName || item.label || '',
       });
     }
+    if (snap.path === '/expenses') {
+      for (const item of snap.envelope?.data?.items || []) {
+        const id = typeof item?.expenseCategoryId === 'object' ? item.expenseCategoryId?._id : item?.expenseCategoryId;
+        if (!id || seen.has(String(id)) || !item?.categoryName) continue;
+        seen.add(String(id));
+        items.push({
+          _id: id,
+          categoryCode: item.categoryCode || '',
+          categoryName: item.categoryName,
+          label: item.categoryName,
+        });
+      }
+    }
   }
   return items;
 }
@@ -1636,9 +1811,56 @@ async function assetFormOptionsData() {
   };
 }
 
+function expenseNumberValue(code) {
+  const match = String(code || '').trim().match(/^EXP-(\d+)$/i);
+  return match ? Number(match[1]) : 0;
+}
+
+function formatExpenseNumber(seq) {
+  return `EXP-${String(seq).padStart(4, '0')}`;
+}
+
+async function peekNextExpenseNumber() {
+  const used = new Set();
+  let max = 0;
+  const consider = (code) => {
+    const seq = expenseNumberValue(code);
+    if (!seq) return;
+    used.add(formatExpenseNumber(seq));
+    if (seq > max) max = seq;
+  };
+  for (const row of await allExpenses()) consider(rowRecord(row).expenseNumber);
+  for (const item of await cachedListItems('/expenses')) consider(item.expenseNumber);
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    if (snap.path !== '/expenses/form-options') continue;
+    const seq = expenseNumberValue(snap.envelope?.data?.nextExpenseNumber);
+    const peeked = seq ? formatExpenseNumber(seq) : '';
+    if (seq && !used.has(peeked) && seq - 1 > max) max = seq - 1;
+  }
+  let next = max + 1;
+  let code = formatExpenseNumber(next);
+  while (used.has(code)) {
+    next += 1;
+    code = formatExpenseNumber(next);
+  }
+  return code;
+}
+
+async function expenseAccountLabel(accountId) {
+  if (!accountId) return '';
+  const local = await findAccount(accountId);
+  if (local) {
+    const account = rowRecord(local);
+    return account.label || [account.accountCode, account.accountName].filter(Boolean).join(' – ');
+  }
+  const match = (await accountChoices()).find((item) => sameParty(item._id, accountId));
+  return match?.label || match?.accountName || '';
+}
+
 async function expenseFormOptionsData() {
   return {
-    nextExpenseNumber: 'Assigned when synced',
+    nextExpenseNumber: await peekNextExpenseNumber(),
     statuses: EXPENSE_STATUSES,
     paymentMethods: PAYMENT_METHOD_OPTIONS,
     categories: await expenseCategoryChoices(),
@@ -1838,7 +2060,7 @@ function buildExpenseRecord(payload, localId, existing, category) {
   const accountId = partyId(payload.paidFromAccountId ?? payload.accountId ?? previous.paidFromAccountId);
   return {
     _id: previous._id || localId,
-    expenseNumber: previous.expenseNumber || `OFF-${String(localId).slice(-6).toUpperCase()}`,
+    expenseNumber: previous.expenseNumber || payload.expenseNumber || `OFF-${String(localId).slice(-6).toUpperCase()}`,
     expenseCategoryId: payload.expenseCategoryId || previous.expenseCategoryId,
     categoryName: category?.categoryName || previous.categoryName || '',
     categoryCode: category?.categoryCode || previous.categoryCode || '',
@@ -1871,7 +2093,8 @@ export async function queueExpenseCreate(payload) {
   const categories = await expenseCategoryChoices();
   const category = categories.find((item) => sameParty(item._id, payload.expenseCategoryId));
   const localId = newLocalId();
-  const record = buildExpenseRecord(payload, localId, null, category);
+  const record = buildExpenseRecord({ ...payload, expenseNumber: await peekNextExpenseNumber() }, localId, null, category);
+  record.paidFromAccountName = await expenseAccountLabel(accountId);
   const serverPayload = { ...payload, expenseStatus: status };
   delete serverPayload.expenseNumber;
   await db.expenses.put({
@@ -1910,6 +2133,7 @@ export async function queueExpenseUpdate(id, payload) {
   const categories = await expenseCategoryChoices();
   const category = categories.find((item) => sameParty(item._id, merged.expenseCategoryId));
   const record = buildExpenseRecord(merged, existing.localId, existing, category);
+  record.paidFromAccountName = await expenseAccountLabel(accountId) || record.paidFromAccountName;
   await db.expenses.put({
     ...existing,
     moneyBaseline: baseline,
@@ -3611,7 +3835,7 @@ async function accountLedger(id) {
   const account = await findAccount(id);
   if (!account) return null;
   const record = rowRecord(account);
-  return envelope('Account ledger fetched', {
+  return envelope('Account ledger fetched', await withPendingAccountLedger({
     account: record,
     summary: {
       openingBalanceAmount: roundMoney(record.openingBalanceAmount),
@@ -3629,7 +3853,7 @@ async function accountLedger(id) {
       lastTransactionDirectionLabel: null,
       provisional: account.syncStatus !== 'synced',
     },
-  });
+  }, id));
 }
 
 async function adjustStock(items) {
@@ -4211,7 +4435,8 @@ export async function serveGet(config) {
           .map((item) => ({ record: item })),
         params,
       ).map(rowRecord);
-      const items = [...localRows.map(rowRecord), ...extras];
+      const rawItems = [...localRows.map(rowRecord), ...extras];
+      const items = await adjustAccountMoney(rawItems);
       if (items.length) {
         return envelope('Accounts fetched', {
           ...paginate(items, params),
@@ -4386,12 +4611,15 @@ export async function serveGet(config) {
       if (ledger) return ledger;
     }
     if (/^\/accounts\/[^/]+\/transactions$/.test(path)) {
-      const account = await findAccount(path.split('/')[2]);
+      const accountId = path.split('/')[2];
+      const account = await findAccount(accountId);
       if (account && account.syncStatus !== 'synced') {
-        return envelope('Account transactions fetched', {
+        const data = await withPendingAccountTransactions({
           account: rowRecord(account),
-          ...paginate([], params),
-        });
+          items: [],
+          pagination: { total: 0, page: Number(params.page) || 1, limit: Number(params.limit) || 20 },
+        }, accountId, params);
+        return envelope('Account transactions fetched', data);
       }
     }
     if (path === '/accounts/form-options') {
@@ -4435,7 +4663,8 @@ export async function serveGet(config) {
     data.employees = fresh.employees;
     data.accounts = fresh.accounts;
     if (path === '/assets/form-options') data.nextAssetCode = fresh.nextAssetCode;
-    if (fresh.categories) data.categories = fresh.categories;
+    if (path === '/expenses/form-options') data.nextExpenseNumber = fresh.nextExpenseNumber;
+    if (fresh.categories?.length) data.categories = fresh.categories;
     if (fresh.assets) data.assets = fresh.assets;
     data.assetCategories = data.assetCategories || fresh.assetCategories;
     data.assetStatuses = data.assetStatuses || fresh.assetStatuses;
@@ -4458,6 +4687,12 @@ export async function serveGet(config) {
     });
     const seen = new Set((data.customers || []).map((customer) => String(customer._id)));
     data.customers = [...extras.filter((customer) => !seen.has(String(customer._id))), ...(data.customers || [])];
+  }
+  if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
+    return { ...snap.envelope, data: await withPendingAccountLedger(data, path.split('/')[2]) };
+  }
+  if (/^\/accounts\/[^/]+\/transactions$/.test(path)) {
+    return { ...snap.envelope, data: await withPendingAccountTransactions(data, path.split('/')[2], params) };
   }
   return { ...snap.envelope, data: await withPendingCylinderTypes(data) };
 }
@@ -4571,7 +4806,8 @@ export async function mergePendingIntoResponse(config, payload) {
         employees: fresh.employees,
         accounts: fresh.accounts,
         ...(path === '/assets/form-options' ? { nextAssetCode: fresh.nextAssetCode } : {}),
-        ...(fresh.categories ? { categories: fresh.categories } : {}),
+        ...(path === '/expenses/form-options' ? { nextExpenseNumber: fresh.nextExpenseNumber } : {}),
+        ...(fresh.categories?.length ? { categories: fresh.categories } : {}),
         ...(fresh.assets ? { assets: fresh.assets } : {}),
       },
     };
@@ -4607,6 +4843,12 @@ export async function mergePendingIntoResponse(config, payload) {
       return { ...payload, data: await withPendingCylinderTypes(await withPendingEmployees(adjusted)) };
     }
     if (path === '/employees/form-options') data.nextEmployeeCode = await peekNextEmployeeCode();
+    if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
+      return { ...payload, data: await withPendingAccountLedger(data, path.split('/')[2]) };
+    }
+    if (/^\/accounts\/[^/]+\/transactions$/.test(path)) {
+      return { ...payload, data: await withPendingAccountTransactions(data, path.split('/')[2], params) };
+    }
     return { ...payload, data: await withPendingCylinderTypes(data) };
   }
   const table = path === '/customers' ? filterCustomers(await allCustomers(), params)
@@ -4718,12 +4960,23 @@ export async function mergePendingIntoResponse(config, payload) {
     totalCurrentBalance: roundMoney((summary.totalCurrentBalance || 0) + extras.reduce((sum, account) => sum + (Number(account.currentBalanceAmount) || 0), 0)),
     needsReviewCount: (summary.needsReviewCount || 0) + extras.filter((account) => account.needsReview).length,
   } : summary;
+  let listedItems = [...extras, ...replaced];
+  let listedSummary = nextSummary;
+  if (path === '/accounts') {
+    listedItems = await adjustAccountMoney(listedItems);
+    if (listedSummary) {
+      listedSummary = {
+        ...listedSummary,
+        totalCurrentBalance: roundMoney((Number(listedSummary.totalCurrentBalance) || 0) - await totalPendingAccountOutflow()),
+      };
+    }
+  }
   return {
     ...payload,
     data: {
       ...payload.data,
-      items: [...extras, ...replaced],
-      ...(nextSummary ? { summary: nextSummary } : {}),
+      items: listedItems,
+      ...(listedSummary ? { summary: listedSummary } : {}),
       pagination: {
         ...payload.data.pagination,
         total: (payload.data.pagination?.total || payload.data.items.length) + (path === '/sales' ? freshSales.length : path === '/filling-batches' ? freshFills.length : path === '/lpg-receipts' ? freshReceipts.length : extras.length),

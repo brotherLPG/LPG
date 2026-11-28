@@ -40,7 +40,7 @@ function AddExpenses() {
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [vendorPayeeName, setVendorPayeeName] = useState("");
   const [expenseDescription, setExpenseDescription] = useState("");
-  const [expenseStatus, setExpenseStatus] = useState("pending");
+  const [expenseStatus, setExpenseStatus] = useState("paid");
   const [isApproved, setIsApproved] = useState(true);
   const [expenseAmount, setExpenseAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
@@ -50,7 +50,7 @@ function AddExpenses() {
   const [remarks, setRemarks] = useState("");
 
   const resetForm = () => {
-    setExpenseStatus("pending");
+    setExpenseStatus("paid");
     setExpenseCategoryId("");
     setExpenseDate(new Date().toISOString().split("T")[0]);
     setVendorPayeeName("");
@@ -86,6 +86,10 @@ function AddExpenses() {
     }
     if (!expenseDate) {
       toast.error("Please select an expense date");
+      return false;
+    }
+    if (expenseDescription.trim().length < 2) {
+      toast.error("Please enter an expense description");
       return false;
     }
     if (!expenseAmount || Number(expenseAmount) <= 0) {

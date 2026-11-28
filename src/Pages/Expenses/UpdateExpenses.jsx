@@ -86,6 +86,10 @@ function UpdateExpenses() {
       toast.error("Please select an expense date");
       return;
     }
+    if (expenseDescription.trim().length < 2) {
+      toast.error("Please enter an expense description");
+      return;
+    }
     if (!expenseAmount || Number(expenseAmount) <= 0) {
       toast.error("Please enter a valid amount");
       return;

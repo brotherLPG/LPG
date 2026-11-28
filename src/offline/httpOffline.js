@@ -38,9 +38,9 @@ function axiosResponse(config, data, status = 200) {
   };
 }
 
-function isLocalRecordWrite(config) {
+function isLocalRecordRequest(config) {
   const method = String(config.method || 'get').toLowerCase();
-  if (method !== 'delete' && method !== 'patch' && method !== 'put') return false;
+  if (!['get', 'delete', 'patch', 'put'].includes(method)) return false;
   const path = String(config.url || '').split('?')[0];
   return /\/local_[^/]+$/.test(path);
 }
@@ -68,7 +68,7 @@ export function installOffline(api) {
 
   api.interceptors.request.use(async (config) => {
     if (config.skipOffline) return config;
-    if (navigator.onLine && !isLocalRecordWrite(config)) return config;
+    if (navigator.onLine && !isLocalRecordRequest(config)) return config;
     const offline = await offlineResult(config);
     if (!offline) return config;
     config.adapter = async () => offline;
@@ -107,7 +107,7 @@ export function installOffline(api) {
         }
       }
 
-      const localWriteRejected = isLocalRecordWrite(config) && status === 400;
+      const localWriteRejected = isLocalRecordRequest(config) && status === 400;
       if (config && !config.skipOffline && (!error.response || !navigator.onLine || localWriteRejected)) {
         try {
           const offline = await offlineResult(config);
