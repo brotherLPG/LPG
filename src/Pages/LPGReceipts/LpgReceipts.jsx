@@ -434,7 +434,7 @@ const handlePrintReceipt = (receipt) => {
                 </p>
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-tertiary my-auto">
                   <span className="h-2 w-2 rounded-full bg-[#10B981]"></span>
-                  May 2025 volume
+                  {new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} volume
                 </div>
               </div>
             </div>

@@ -57,6 +57,8 @@ export const useDeleteSupplier = () => {
     mutationFn: deleteSupplier,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.payments.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
     },
   });
 };
@@ -68,6 +70,8 @@ export const useCreateSupplier = () => {
     mutationFn: createSupplier,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.payments.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
     },
   });
 };
@@ -79,6 +83,8 @@ export const useUpdateSupplier = () => {
     mutationFn: ({ id, data }) => updateSupplier(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.payments.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
     },
   });
 };

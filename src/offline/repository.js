@@ -1,5 +1,33 @@
 import db from './db';
 import { emitSync } from './status';
+import {
+  applyDashboardActivity,
+  buildLowStockAlerts,
+  scaleOperationsOverview,
+} from './dashboardMath';
+import {
+  assembleCustomerHistory,
+  directionLabelFor,
+  filterCustomerSales,
+  mergeRecords,
+  paymentMethodLabel,
+  salePaymentStatusLabel,
+} from './customerHistory';
+import { assembleSupplierHistory, filterSupplierPurchases } from './supplierHistory';
+import {
+  applyFillingSummary,
+  applyReceiptSummary,
+  fillingChange,
+  presentDashboardBatch,
+  presentDashboardReceipt,
+  receiptChange,
+} from './tankActivity';
+import {
+  assembleAccountBook,
+  filterAccountTransactions,
+  presentAccountExpense,
+  presentAccountPayment,
+} from './accountActivity';
 
 export function isLocalId(value) {
   return String(value || '').startsWith('local_');
@@ -732,7 +760,7 @@ async function buildSaleRecord(payload, localId) {
     amount: totals.totalAmount,
     returnedAmount: 0,
     refundDueAmount: roundMoney(Math.max(0, -totals.outstandingAmount)),
-    paymentStatusLabel: totals.paymentStatus,
+    paymentStatusLabel: salePaymentStatusLabel(totals.paymentStatus),
     paymentMethod: payload.paymentMethod || '',
     referenceNumber: payload.referenceNumber || '',
     saleStatus: payload.saveAsDraft ? 'draft' : 'confirmed',
@@ -858,7 +886,8 @@ async function buildPaymentRecord(payload, localId) {
     accountName: account ? `${account.accountCode || ''} – ${account.accountName}` : '',
     paymentAmount: roundMoney(payload.paymentAmount),
     paymentMethod: payload.paymentMethod || 'cash',
-    paymentMethodLabel: payload.paymentMethod || 'cash',
+    paymentMethodLabel: paymentMethodLabel(payload.paymentMethod || 'cash'),
+    directionLabel: directionLabelFor(paymentType),
     paymentStatus: 'recorded',
     paymentStatusLabel: 'Recorded',
     referenceNumber: payload.referenceNumber || '',
@@ -1408,6 +1437,29 @@ async function pendingMoneyFor(accountId) {
   for (const row of await allExpenses()) apply(row, 'expense');
   for (const row of await allAssets()) apply(row, 'asset');
   for (const row of await allMaintenanceRecords()) apply(row, 'maintenance');
+  for (const row of await allPayments()) {
+    if (row.syncStatus === 'synced' || (row.serverId && !row.moneyBaseline)) continue;
+    const payment = rowRecord(row);
+    if (payment.paymentStatus === 'pending' || !sameParty(payment.accountId, accountId)) continue;
+    const amount = Number(payment.paymentAmount) || 0;
+    outflow += payment.paymentType === 'receive' ? -amount : amount;
+  }
+  return roundMoney(outflow);
+}
+
+async function pendingEditOutflow(accountId) {
+  let outflow = 0;
+  const apply = (row, kind) => {
+    if (!row.serverId || row.syncStatus === 'synced') return;
+    const current = postedMoney(rowRecord(row), kind);
+    const baseline = postedMoney(row.moneyBaseline, kind);
+    const currentHit = sameParty(current.accountId, accountId) ? current.amount : 0;
+    const baseHit = sameParty(baseline.accountId, accountId) ? baseline.amount : 0;
+    outflow += currentHit - baseHit;
+  };
+  for (const row of await allExpenses()) apply(row, 'expense');
+  for (const row of await allAssets()) apply(row, 'asset');
+  for (const row of await allMaintenanceRecords()) apply(row, 'maintenance');
   return roundMoney(outflow);
 }
 
@@ -1643,6 +1695,32 @@ function moneyBaselineFrom(record, kind) {
     return { accountId: posted.accountId, purchaseCostAmount: posted.amount };
   }
   return { accountId: posted.accountId, maintenanceCostAmount: posted.amount };
+}
+
+async function storedOperationDetail(path) {
+  const match = String(path || '').match(/^\/(filling-batches|lpg-receipts)\/([^/]+)$/);
+  if (!match || match[2] === 'form-options') return null;
+  const items = await cachedListItems(`/${match[1]}`);
+  const found = items.find((item) => sameParty(item._id, match[2]) || sameParty(item.batchNumber, match[2]) || sameParty(item.receiptNumber, match[2]));
+  if (!found) return null;
+  if (match[1] === 'filling-batches') {
+    const snaps = await db.snapshots.toArray();
+    const tank = snaps.find((snap) => snap.path === '/storage-tanks/dashboard')?.envelope?.data || {};
+    const types = [...((await fillingCatalog()).cylinderTypes || []), ...(await cachedCylinderTypeItems())];
+    const presented = presentDashboardBatch(found, types);
+    return envelope('Filling batch fetched', {
+      ...found,
+      sourceTankName: found.sourceTankName || found.tank?.tankName || tank.tankName || '',
+      cylinderTypeName: found.cylinderTypeName || presented.typeName,
+      operatorName: found.operatorName || found.operator?.fullName || '',
+      cylinderCount: Number(found.cylinderCount) || presented.cylinderCount,
+      batchStatusLabel: found.batchStatusLabel || (found.batchStatus === 'pending' ? 'Pending' : 'Completed'),
+    });
+  }
+  return envelope('LPG receipt fetched', {
+    ...found,
+    supplierName: found.supplierName || found.supplierId?.supplierName || await lookupSupplierName(found.supplierId),
+  });
 }
 
 async function cachedListItems(path) {
@@ -2560,8 +2638,10 @@ function assertReceiptPayload(payload) {
 
 async function assertReceiptTank(record, ignoreLocalId) {
   if (record.receiptStatus === 'pending') return;
+  const current = await plantTankQuantity();
   const tank = await tankSnapshot();
-  if (tank?.capacityKg == null || tank.currentQuantityKg == null) return;
+  const capacity = tank?.capacityKg;
+  if (current == null || capacity == null) return;
   const reservedFill = (await allFillingBatches()).reduce((sum, row) => {
     if (row.syncStatus === 'synced') return sum;
     const saved = rowRecord(row);
@@ -2572,9 +2652,8 @@ async function assertReceiptTank(record, ignoreLocalId) {
     if (row.localId === ignoreLocalId || row.syncStatus === 'synced') return sum;
     return sum + receiptGasKg(rowRecord(row));
   }, 0);
-  const current = (Number(tank.currentQuantityKg) || 0) - reservedFill + reservedReceipt;
-  const next = current + (Number(record.receivedQuantityKg) || 0);
-  if (next > Number(tank.capacityKg) + 0.001) {
+  const next = current - reservedFill + reservedReceipt + (Number(record.receivedQuantityKg) || 0);
+  if (next > Number(capacity) + 0.001) {
     throw offlineReject('The storage tank does not have room for this delivery.');
   }
 }
@@ -2590,12 +2669,16 @@ async function buildReceiptRecord(payload, localId, previous = {}) {
   const now = new Date().toISOString();
   const employeeId = payload.receivedByEmployeeId || previous.receivedByEmployeeId || null;
   const employeeName = previous.receivedByEmployeeName || await employeeNameFor(employeeId);
+  const supplierName = supplierRecord.supplierName || previous.supplierName || await lookupSupplierName(payload.supplierId || previous.supplierId);
+  const tank = await tankSnapshot();
+  const tankId = payload.storageTankId || previous.storageTankId || tank?._id || null;
+  const tankMatches = !tankId || !tank?._id || sameParty(tank._id, tankId) || sameParty(tank.storageTankId, tankId);
   const label = status === 'pending' ? 'Pending' : 'Confirmed';
   return {
     _id: previous._id || localId,
     receiptNumber: previous.receiptNumber || `OFF-${String(localId).slice(-6).toUpperCase()}`,
     supplierId: payload.supplierId || previous.supplierId,
-    supplierName: supplierRecord.supplierName || previous.supplierName || '',
+    supplierName,
     supplierCode: supplierRecord.supplierCode || previous.supplierCode || '',
     receivedAt: payload.receivedAt || previous.receivedAt || now,
     truckRegistrationNumber: payload.truckRegistrationNumber ?? previous.truckRegistrationNumber ?? '',
@@ -2611,7 +2694,9 @@ async function buildReceiptRecord(payload, localId, previous = {}) {
     supplierInvoiceNumber: payload.supplierInvoiceNumber ?? previous.supplierInvoiceNumber ?? '',
     receivedByEmployeeId: employeeId,
     receivedByEmployeeName: employeeName,
-    storageTankId: payload.storageTankId || previous.storageTankId || null,
+    storageTankId: tankId,
+    tankCode: previous.tankCode || (tankMatches ? tank?.tankCode : '') || '',
+    tankName: previous.tankName || (tankMatches ? tank?.tankName : '') || '',
     remarks: payload.remarks ?? previous.remarks ?? '',
     provisional: true,
     syncStatus: 'pending',
@@ -2729,20 +2814,41 @@ export async function queueSaleCreate(payload) {
   if (!payload.saveAsDraft && Number(payload.amountPaid) > 0) {
     const paymentId = newLocalId();
     const now = new Date().toISOString();
+    const maps = await catalogMaps();
+    const account = maps.accounts.get(String(payload.accountId || ''));
+    const accountName = account ? `${account.accountCode || ''} – ${account.accountName}` : '';
+    if (accountName) {
+      record.accountId = payload.accountId;
+      record.accountName = accountName;
+      record.paymentMethodLabel = paymentMethodLabel(payload.paymentMethod || 'cash');
+      await db.sales.put({
+        localId,
+        serverId: '',
+        syncStatus: 'pending',
+        customerLocalId: String(payload.customerId),
+        origin: 'local',
+        record,
+        payload: serverPayload,
+        updatedAt: record.updatedAt,
+      });
+    }
     const payment = {
       _id: paymentId,
       paymentNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
+      receiptNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
       paymentDate: payload.invoiceDate || now,
       paymentType: 'receive',
       paymentTypeLabel: 'Customer Receipt',
       direction: 'receive',
+      directionLabel: directionLabelFor('receive'),
       customerId: payload.customerId,
       partyName: record.customerName,
       partyCode: record.customerCode,
       accountId: payload.accountId,
+      accountName,
       paymentAmount: roundMoney(payload.amountPaid),
       paymentMethod: payload.paymentMethod || 'cash',
-      paymentMethodLabel: payload.paymentMethod || 'cash',
+      paymentMethodLabel: paymentMethodLabel(payload.paymentMethod || 'cash'),
       paymentStatus: 'recorded',
       paymentStatusLabel: 'Recorded',
       referenceNumber: payload.referenceNumber || '',
@@ -2752,6 +2858,8 @@ export async function queueSaleCreate(payload) {
         amountApplied: roundMoney(payload.amountPaid),
         invoiceNumber: record.invoiceNumber,
       }],
+      appliedToInvoice: record.invoiceNumber,
+      appliedToInvoices: [record.invoiceNumber],
       provisional: true,
       createdAt: now,
       updatedAt: now,
@@ -2994,6 +3102,16 @@ function sortFillingRecords(records) {
   });
 }
 
+function cachedFillingSummary(snaps) {
+  const matches = snaps.filter((snap) => {
+    if (snap.path !== '/filling-batches' || !snap.envelope?.data?.summary) return false;
+    const key = String(snap.key || '');
+    return !/"search"/.test(key) && !/"batchStatus"/.test(key) && !/"date"/.test(key) && !/"startDate"/.test(key);
+  });
+  matches.sort((left, right) => (right.envelope.data.pagination?.total || 0) - (left.envelope.data.pagination?.total || 0));
+  return matches[0]?.envelope?.data?.summary || null;
+}
+
 function fillingListSummary(records) {
   const completed = records.filter((batch) => batch.batchStatus !== 'pending');
   return {
@@ -3122,24 +3240,87 @@ function sortCylinderTypeRecords(records) {
   });
 }
 
+function cylinderTypeOption(record) {
+  return {
+    _id: record._id,
+    typeCode: record.typeCode,
+    typeName: record.typeName,
+    capacityKg: Number(record.capacityKg) || 0,
+    tareWeightKg: Number(record.tareWeightKg) || 0,
+    cylinderCategory: record.cylinderCategory || '',
+    sellingPricePerCylinder: roundMoney(record.sellingPricePerCylinder || 0),
+    purchasePriceAmount: roundMoney(record.purchasePriceAmount || 0),
+    refillPriceAmount: roundMoney(record.refillPriceAmount || 0),
+    isActive: record.isActive !== false,
+    label: `${record.typeCode} – ${record.typeName}`,
+  };
+}
+
+async function knownCylinderTypes() {
+  const byId = new Map();
+  const remember = (item) => {
+    if (!item) return;
+    const id = String(item._id || '');
+    if (!id) return;
+    byId.set(id, { ...(byId.get(id) || {}), ...item, _id: id });
+  };
+  for (const item of await cachedCylinderTypeItems()) remember(item);
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    const list = snap.envelope?.data?.cylinderTypes;
+    if (Array.isArray(list)) for (const item of list) remember(item);
+  }
+  for (const row of await allCylinderTypes()) {
+    const record = rowRecord(row);
+    remember({ ...record, _id: record._id || row.localId });
+  }
+  return [...byId.values()];
+}
+
+function applyKnownCylinderType(item, types) {
+  if (!item) return item;
+  const typeId = cylinderTypeKey(item.cylinderTypeId);
+  const type = types.find((entry) => sameParty(entry._id, typeId));
+  if (!type) return item;
+  const next = {
+    ...item,
+    cylinderTypeName: type.typeName || item.cylinderTypeName || '',
+    capacityKg: type.capacityKg ?? item.capacityKg,
+  };
+  const amount = Number(type.capacityKg);
+  if (Number.isFinite(amount) && (item.itemCategory === 'filled-cylinder' || item.itemCategory === 'empty-cylinder')) {
+    const cap = Number.isInteger(amount) ? String(amount) : String(Math.round(amount * 10) / 10);
+    next.title = `${item.itemCategory === 'filled-cylinder' ? 'Filled' : 'Empty'} ${cap}KG Cylinders`;
+  }
+  return next;
+}
+
 async function withPendingCylinderTypes(data) {
-  if (!data || !Array.isArray(data.cylinderTypes)) return data;
-  const pending = (await allCylinderTypes())
-    .filter((row) => row.syncStatus !== 'synced' && rowRecord(row).isActive !== false)
-    .map((row) => {
-      const record = rowRecord(row);
-      return {
-        _id: record._id,
-        typeCode: record.typeCode,
-        typeName: record.typeName,
-        capacityKg: record.capacityKg,
-        cylinderCategory: record.cylinderCategory,
-        label: `${record.typeCode} – ${record.typeName}`,
-      };
-    });
-  const byId = new Map(pending.map((type) => [String(type._id), type]));
-  const rest = data.cylinderTypes.filter((type) => !byId.has(String(type._id)));
-  return { ...data, cylinderTypes: [...pending, ...rest] };
+  if (!data) return data;
+  const known = await knownCylinderTypes();
+  let next = data;
+  if (Array.isArray(data.cylinderTypes)) {
+    const pending = (await allCylinderTypes())
+      .filter((row) => row.syncStatus !== 'synced' && rowRecord(row).isActive !== false)
+      .map((row) => cylinderTypeOption({ ...rowRecord(row), _id: rowRecord(row)._id || row.localId }));
+    const byId = new Map(pending.map((type) => [String(type._id), type]));
+    next = {
+      ...next,
+      cylinderTypes: [...pending, ...data.cylinderTypes.filter((type) => !byId.has(String(type._id)))],
+    };
+  }
+  if (Array.isArray(next.items)) next = { ...next, items: next.items.map((item) => applyKnownCylinderType(item, known)) };
+  if (Array.isArray(next.summary?.cylinderCards)) {
+    next = {
+      ...next,
+      summary: {
+        ...next.summary,
+        cylinderCards: next.summary.cylinderCards.map((card) => applyKnownCylinderType(card, known)),
+      },
+    };
+  }
+  if (next.cylinderTypeId) next = applyKnownCylinderType(next, known);
+  return next;
 }
 
 function filterEmployees(rows, params) {
@@ -3179,6 +3360,74 @@ function sortEmployeeRecords(records) {
     return new Date(right.updatedAt || right.createdAt || 0).getTime()
       - new Date(left.updatedAt || left.createdAt || 0).getTime();
   });
+}
+
+async function knownEmployees() {
+  const byId = new Map();
+  const remember = (item) => {
+    if (!item) return;
+    const id = String(item._id || '');
+    if (!id) return;
+    byId.set(id, { ...(byId.get(id) || {}), ...item, _id: id });
+  };
+  for (const item of await cachedEmployeeItems()) remember(item);
+  for (const row of await allEmployees()) {
+    const record = rowRecord(row);
+    remember({ ...record, _id: record._id || row.localId });
+  }
+  return [...byId.values()];
+}
+
+function employeeById(employees, id) {
+  const key = partyId(id);
+  if (!key) return null;
+  return employees.find((item) => sameParty(item._id, key)) || null;
+}
+
+async function withStaffNames(record, employees) {
+  if (!record) return record;
+  const next = { ...record };
+  const useName = (person, current) => {
+    if (!person?.fullName) return current || '';
+    if (!current || person.syncStatus === 'pending' || person.provisional === true) return person.fullName;
+    return current;
+  };
+  const operator = employeeById(employees, record.operatorEmployeeId);
+  if (operator) {
+    next.operatorName = useName(operator, record.operatorName);
+    if (next.operator && typeof next.operator === 'object' && next.operatorName) {
+      next.operator = { ...next.operator, fullName: next.operatorName, jobTitle: operator.jobTitle || next.operator.jobTitle || '' };
+    }
+  }
+  const receiver = employeeById(employees, record.receivedByEmployeeId);
+  if (receiver) next.receivedByEmployeeName = useName(receiver, record.receivedByEmployeeName);
+  const assigned = employeeById(employees, record.assignedEmployeeId);
+  if (assigned) next.assignedEmployeeName = useName(assigned, record.assignedEmployeeName);
+  const performer = employeeById(employees, record.performedByEmployeeId);
+  if (performer) {
+    next.performedByName = useName(performer, record.performedByName);
+    if (next.performedByEmployeeId && typeof next.performedByEmployeeId === 'object') {
+      next.performedByEmployeeId = {
+        ...next.performedByEmployeeId,
+        fullName: next.performedByName || next.performedByEmployeeId.fullName,
+        employeeCode: performer.employeeCode || next.performedByEmployeeId.employeeCode,
+      };
+    }
+  }
+  const liveAccount = async (accountId, current) => {
+    if (!accountId) return current || '';
+    const saved = await findAccount(accountId);
+    const pending = saved && saved.syncStatus !== 'synced';
+    if (current && !pending) return current;
+    return await expenseAccountLabel(accountId) || current || '';
+  };
+  const paidFrom = partyId(record.paidFromAccountId);
+  if (paidFrom) next.paidFromAccountName = await liveAccount(paidFrom, record.paidFromAccountName);
+  const funded = partyId(record.accountId);
+  if (funded && (record.purchaseCostAmount != null || record.maintenanceCostAmount != null || record.accountName != null)) {
+    next.accountName = await liveAccount(funded, record.accountName);
+  }
+  return next;
 }
 
 async function withPendingEmployees(data) {
@@ -3233,6 +3482,16 @@ function sortReceiptRecords(records) {
     if (offline) return offline;
     return new Date(right.receivedAt || 0) - new Date(left.receivedAt || 0);
   });
+}
+
+function cachedReceiptList(snaps) {
+  const matches = snaps.filter((snap) => {
+    if (snap.path !== '/lpg-receipts' || !snap.envelope?.data?.summary) return false;
+    const key = String(snap.key || '');
+    return !/"search"/.test(key) && !/"receiptStatus"/.test(key) && !/"supplierId"/.test(key) && !/"paymentStatus"/.test(key) && !/"date"/.test(key) && !/"startDate"/.test(key);
+  });
+  matches.sort((left, right) => (right.envelope.data.pagination?.total || 0) - (left.envelope.data.pagination?.total || 0));
+  return matches[0]?.envelope?.data || null;
 }
 
 function receiptListSummary(records, params) {
@@ -3330,7 +3589,7 @@ function applyTankKg(tank, reservedKg) {
   const minimum = Number(tank.minimumSafeQuantityKg) || 0;
   const maximum = Number(tank.maximumSafeQuantityKg) || 0;
   let stockStatus = 'ok';
-  let stockAlert = null;
+  let stockAlert = 'Stock status normal';
   if (minimum > 0 && current <= minimum) {
     stockStatus = 'below-minimum';
     stockAlert = `Tank is at or below the minimum safe threshold of ${minimum.toLocaleString('en-US')} KG.`;
@@ -3355,23 +3614,8 @@ function applyTankKg(tank, reservedKg) {
   return next;
 }
 
-function localDashboardBatch(record) {
-  const lines = Array.isArray(record.lines) ? record.lines : [];
-  const typeName = lines.length
-    ? lines
-      .map((line) => (line.cylinderTypeName ? (lines.length > 1 ? `${line.cylinderTypeName} × ${line.cylinderCount}` : line.cylinderTypeName) : ''))
-      .filter(Boolean)
-      .join(', ')
-    : (record.cylinderTypeName || '');
-  return {
-    _id: record._id,
-    batchNumber: record.batchNumber,
-    fillingDate: record.fillingDate,
-    cylinderCount: record.cylinderCount,
-    typeName,
-    cylinderDescription: typeName,
-    provisional: true,
-  };
+function localDashboardBatch(record, types) {
+  return { ...presentDashboardBatch(record, types), provisional: true };
 }
 
 function mergeRecent(existing, incoming, dateKey) {
@@ -3410,6 +3654,23 @@ async function restoreServerTankKg(base) {
   return { ...base, currentQuantityKg: roundMoney(best) };
 }
 
+async function lookupSupplierName(supplierId) {
+  if (!supplierId) return '';
+  const saved = await findSupplier(supplierId);
+  if (saved && rowRecord(saved).supplierName) return rowRecord(saved).supplierName;
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    const items = snap.path === '/suppliers'
+      ? snap.envelope?.data?.items
+      : snap.path === '/lpg-receipts/form-options'
+        ? snap.envelope?.data?.suppliers
+        : null;
+    const match = (items || []).find((item) => sameParty(item._id, supplierId));
+    if (match?.supplierName) return match.supplierName;
+  }
+  return '';
+}
+
 async function withTankActivity(data) {
   if (!data) return data;
   let next = { ...data };
@@ -3419,27 +3680,55 @@ async function withTankActivity(data) {
     const net = roundMoney(kg - added);
     if (net) next = applyTankKg(next, net);
   }
+  const types = [
+    ...((await fillingCatalog()).cylinderTypes || []),
+    ...(await cachedCylinderTypeItems()),
+  ];
   const receipts = [];
   for (const row of await allLpgReceipts()) {
     if (row.syncStatus === 'synced') continue;
     const record = rowRecord(row);
-    receipts.push({
-      _id: record._id,
-      receiptNumber: record.receiptNumber,
-      receivedAt: record.receivedAt,
-      receivedQuantityKg: record.receivedQuantityKg,
-      supplierId: record.supplierId,
-      supplierName: record.supplierName || '',
+    receipts.push(presentDashboardReceipt({
+      ...record,
+      supplierName: record.supplierName || await lookupSupplierName(record.supplierId),
       provisional: true,
-    });
+    }));
   }
   const batches = [];
   for (const row of await allFillingBatches()) {
     if (row.syncStatus === 'synced') continue;
-    batches.push(localDashboardBatch(rowRecord(row)));
+    batches.push(localDashboardBatch(rowRecord(row), types));
   }
-  next.recentReceipts = mergeRecent(next.recentReceipts, receipts, 'receivedAt');
-  next.recentFillingBatches = mergeRecent(next.recentFillingBatches, batches, 'fillingDate');
+  let namedReceipts = [];
+  for (const receipt of next.recentReceipts || []) {
+    namedReceipts.push(receipt.supplierName
+      ? receipt
+      : presentDashboardReceipt({ ...receipt, supplierName: await lookupSupplierName(receipt.supplierId) }));
+  }
+  if (!namedReceipts.length) {
+    const cachedReceipts = (await cachedListItems('/lpg-receipts'))
+      .sort((left, right) => new Date(right.receivedAt || 0) - new Date(left.receivedAt || 0))
+      .slice(0, 5);
+    for (const item of cachedReceipts) {
+      namedReceipts.push(presentDashboardReceipt({
+        ...item,
+        supplierName: item.supplierName || item.supplier?.supplierName || await lookupSupplierName(item.supplierId),
+      }));
+    }
+  }
+  next.recentReceipts = mergeRecent(namedReceipts, receipts, 'receivedAt');
+  let knownBatches = next.recentFillingBatches || [];
+  if (!knownBatches.length) {
+    knownBatches = (await cachedListItems('/filling-batches'))
+      .sort((left, right) => new Date(right.fillingDate || 0) - new Date(left.fillingDate || 0))
+      .slice(0, 5)
+      .map((item) => presentDashboardBatch(item, types));
+  }
+  next.recentFillingBatches = mergeRecent(
+    knownBatches.map((batch) => (batch.typeName ? batch : { ...batch, ...presentDashboardBatch(batch, types), provisional: false })),
+    batches,
+    'fillingDate',
+  );
   return next;
 }
 
@@ -3455,12 +3744,19 @@ async function withTankReservation(data) {
 async function fillingCatalog() {
   const snaps = await db.snapshots.toArray();
   const form = snaps.find((snap) => snap.path === '/filling-batches/form-options')?.envelope?.data || {};
-  return form;
+  const types = await knownCylinderTypes();
+  return { ...form, cylinderTypes: types.length ? types : (form.cylinderTypes || []) };
 }
 
 async function buildFillingRecord(payload, localId, previous = {}) {
   const catalog = await fillingCatalog();
-  const tank = catalog.tank || {};
+  const dashboard = (await db.snapshots.toArray()).find((snap) => snap.path === '/storage-tanks/dashboard')?.envelope?.data || {};
+  const tank = {
+    ...(dashboard._id ? dashboard : {}),
+    ...(catalog.tank || {}),
+    tankName: catalog.tank?.tankName || dashboard.tankName || '',
+    tankCode: catalog.tank?.tankCode || dashboard.tankCode || '',
+  };
   const lines = (payload.lines || previous.lines || []).map((line) => {
     const type = (catalog.cylinderTypes || []).find((item) => sameParty(item._id, line.cylinderTypeId)) || {};
     const totals = fillingLineTotals(line);
@@ -3473,8 +3769,13 @@ async function buildFillingRecord(payload, localId, previous = {}) {
   });
   const operatorId = payload.operatorEmployeeId || previous.operatorEmployeeId;
   const savedOperator = operatorId ? await findEmployee(operatorId) : null;
+  const listedOperator = operatorId
+    ? (await cachedEmployeeItems()).find((item) => sameParty(item._id, operatorId))
+    : null;
   const operator = (catalog.employees || []).find((item) => sameParty(item._id, operatorId))
-    || (savedOperator ? rowRecord(savedOperator) : {});
+    || (savedOperator ? rowRecord(savedOperator) : null)
+    || listedOperator
+    || {};
   const status = payload.batchStatus || previous.batchStatus || 'completed';
   const now = new Date().toISOString();
   const cylinderTypeName = lines.length > 1
@@ -3503,7 +3804,7 @@ async function buildFillingRecord(payload, localId, previous = {}) {
     cylinderTypeId: lines[0]?.cylinderTypeId || previous.cylinderTypeId || null,
     cylinderTypeName,
     operatorEmployeeId: payload.operatorEmployeeId || previous.operatorEmployeeId || null,
-    operatorName: operator.displayName || operator.fullName || previous.operatorName || '',
+    operatorName: operator.displayName || operator.fullName || listedOperator?.fullName || previous.operatorName || '',
     operator: operator._id ? {
       _id: operator._id,
       employeeCode: operator.employeeCode,
@@ -3531,17 +3832,27 @@ function assertFillingPayload(payload) {
   });
 }
 
+async function plantTankQuantity() {
+  const snaps = await db.snapshots.toArray();
+  const dashboard = snaps.find((snap) => snap.path === '/storage-tanks/dashboard')?.envelope?.data;
+  if (dashboard?.currentQuantityKg != null) return Number(dashboard.currentQuantityKg) || 0;
+  const formTank = snaps.find((snap) => snap.path === '/filling-batches/form-options')?.envelope?.data?.tank
+    || snaps.find((snap) => snap.path === '/lpg-receipts/form-options')?.envelope?.data?.tank;
+  if (formTank?.currentQuantityKg == null) return null;
+  return Number(formTank.currentQuantityKg) || 0;
+}
+
 async function assertFillingTank(record, ignoreLocalId) {
   if (record.batchStatus === 'pending') return;
-  const catalog = await fillingCatalog();
-  if (catalog.tank?.currentQuantityKg == null) return;
+  const current = await plantTankQuantity();
+  if (current == null) return;
   const reserved = (await allFillingBatches()).reduce((sum, row) => {
     if (row.localId === ignoreLocalId || row.syncStatus === 'synced') return sum;
     const saved = rowRecord(row);
     if (saved.batchStatus === 'pending') return sum;
     return sum + (Number(saved.actualLpgUsedKg) || 0);
   }, 0);
-  const available = roundMoney((Number(catalog.tank.currentQuantityKg) || 0) - reserved + await pendingReceiptKg());
+  const available = roundMoney(current - reserved + await pendingReceiptKg());
   if ((Number(record.actualLpgUsedKg) || 0) > available + 0.001) {
     throw offlineReject('The storage tank does not have enough gas for this batch.');
   }
@@ -3736,6 +4047,286 @@ function filterPayments(rows, params) {
   });
 }
 
+async function customerAliasIds(id) {
+  const ids = new Set([String(id || '')].filter(Boolean));
+  const customer = await findCustomer(id);
+  if (customer) {
+    ids.add(String(customer.localId));
+    if (customer.serverId) ids.add(String(customer.serverId));
+    const recordId = rowRecord(customer)._id;
+    if (recordId) ids.add(String(recordId));
+  }
+  return { ids, customer };
+}
+
+function customerOwnsRecord(record, row, ids) {
+  return ids.has(partyId(record?.customerId)) || ids.has(String(row?.customerLocalId || ''));
+}
+
+function rememberHistoryRow(map, record, preferMoney) {
+  const key = String(record?._id || record?.invoiceNumber || record?.receiptNumber || record?.paymentNumber || '');
+  if (!key) return;
+  const current = map.get(key);
+  if (!current) {
+    map.set(key, record);
+    return;
+  }
+  const primary = preferMoney ? record : current;
+  const secondary = preferMoney ? current : record;
+  const merged = mergeRecords(primary, secondary);
+  if (preferMoney) {
+    merged.paidAmount = record.paidAmount ?? merged.paidAmount;
+    merged.outstandingAmount = record.outstandingAmount ?? merged.outstandingAmount;
+    merged.paymentStatus = record.paymentStatus || merged.paymentStatus;
+    merged.totalAmount = record.totalAmount ?? merged.totalAmount;
+    merged.returnedAmount = record.returnedAmount ?? merged.returnedAmount;
+    merged.discountAmount = record.discountAmount ?? merged.discountAmount;
+    merged.provisional = record.provisional || current.provisional;
+  }
+  map.set(key, merged);
+}
+
+async function collectCustomerHistory(ids) {
+  const sales = new Map();
+  const payments = new Map();
+  const returns = new Map();
+  let salesTotal = 0;
+  let cachedLedger = null;
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    const path = String(snap.path || '');
+    const data = snap.envelope?.data;
+    if (!data) continue;
+    const customerPath = path.match(/^\/customers\/([^/]+)\/(sales-history|payment-history|ledger)$/);
+    if (customerPath && ids.has(customerPath[1])) {
+      if (customerPath[2] === 'ledger' && data.summary) {
+        if (!cachedLedger || String(snap.savedAt || '') > String(cachedLedger.savedAt || '')) {
+          cachedLedger = { ...data, savedAt: snap.savedAt };
+        }
+      }
+      if (customerPath[2] === 'sales-history') {
+        salesTotal = Math.max(salesTotal, Number(data.pagination?.total) || 0);
+        for (const item of data.items || []) rememberHistoryRow(sales, item, false);
+      }
+      if (customerPath[2] === 'payment-history') {
+        for (const item of data.items || []) rememberHistoryRow(payments, item, false);
+      }
+    }
+    if (path === '/sales') {
+      for (const item of data.items || []) {
+        if (customerOwnsRecord(item, null, ids)) rememberHistoryRow(sales, item, false);
+      }
+    }
+    if (path === '/payments') {
+      for (const item of data.items || []) {
+        if (!customerOwnsRecord(item, null, ids)) continue;
+        if (item.paymentType === 'pay') continue;
+        rememberHistoryRow(payments, item, false);
+      }
+    }
+    if (path === '/sales-returns') {
+      for (const item of data.items || []) {
+        if (!customerOwnsRecord(item, null, ids)) continue;
+        rememberHistoryRow(returns, item, false);
+      }
+    }
+    if (/^\/sales\/[^/]+$/.test(path) && data.invoiceNumber && customerOwnsRecord(data, null, ids)) {
+      rememberHistoryRow(sales, data, false);
+    }
+    if (/^\/payments\/[^/]+$/.test(path) && data.paymentNumber && customerOwnsRecord(data, null, ids) && data.paymentType !== 'pay') {
+      rememberHistoryRow(payments, data, false);
+    }
+  }
+  const localSales = await withPendingSalePayments(await allSales());
+  for (const row of localSales) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!customerOwnsRecord(record, row, ids)) continue;
+    const cached = sales.get(String(record._id));
+    const preferMoney = row.syncStatus !== 'synced'
+      || !cached
+      || roundMoney(record.paidAmount) !== roundMoney(cached.paidAmount);
+    rememberHistoryRow(sales, {
+      ...record,
+      provisional: row.syncStatus !== 'synced' || record.provisional === true,
+    }, preferMoney);
+  }
+  const localPayments = await allPayments();
+  for (const row of localPayments) {
+    if (!keepPaymentRow(row, localPayments)) continue;
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!customerOwnsRecord(record, row, ids) || record.paymentType === 'pay') continue;
+    rememberHistoryRow(payments, {
+      ...record,
+      provisional: row.syncStatus !== 'synced' || record.provisional === true,
+    }, row.syncStatus !== 'synced');
+  }
+  const serverSales = [...sales.values()].filter((sale) => !sale.provisional).length;
+  return {
+    sales: [...sales.values()],
+    payments: [...payments.values()],
+    returns: [...returns.values()],
+    cachedLedger,
+    historyComplete: !salesTotal || serverSales >= salesTotal,
+  };
+}
+
+async function buildCustomerDetail(id, extras = {}) {
+  const { ids, customer } = await customerAliasIds(id);
+  for (const item of [...(extras.sales || []), ...(extras.payments || [])]) {
+    const owner = partyId(item?.customerId);
+    if (owner) ids.add(owner);
+  }
+  const collected = await collectCustomerHistory(ids);
+  const sales = new Map(collected.sales.map((item) => [String(item._id || item.invoiceNumber), item]));
+  const payments = new Map(collected.payments.map((item) => [String(item._id || item.paymentNumber), item]));
+  for (const item of extras.sales || []) rememberHistoryRow(sales, item, false);
+  for (const item of extras.payments || []) {
+    if (item?.paymentType === 'pay') continue;
+    rememberHistoryRow(payments, item, false);
+  }
+  const localCustomer = customer ? rowRecord(customer) : null;
+  const cached = extras.ledger || collected.cachedLedger;
+  if (!localCustomer && !cached && !sales.size && !payments.size) return null;
+  return assembleCustomerHistory({
+    customer: localCustomer,
+    cachedCustomer: cached?.customer || null,
+    cachedSummary: cached?.summary || null,
+    sales: [...sales.values()],
+    payments: [...payments.values()],
+    returns: collected.returns,
+    historyComplete: collected.historyComplete,
+  });
+}
+
+function supplierOwnsRecord(record, ids) {
+  return ids.has(partyId(record?.supplierId));
+}
+
+function knownTank(snaps) {
+  for (const snap of snaps) {
+    const data = snap.envelope?.data;
+    if (data?.tankCode && data?.tankName) return data;
+    if (data?.tank?.tankCode) return data.tank;
+  }
+  return null;
+}
+
+async function supplierAliasIds(id) {
+  const ids = new Set([String(id || '')].filter(Boolean));
+  const supplier = await findSupplier(id);
+  if (supplier) {
+    ids.add(String(supplier.localId));
+    if (supplier.serverId) ids.add(String(supplier.serverId));
+    const recordId = rowRecord(supplier)._id;
+    if (recordId) ids.add(String(recordId));
+  }
+  return { ids, supplier };
+}
+
+async function collectSupplierHistory(ids) {
+  const purchases = new Map();
+  const payments = new Map();
+  let purchaseTotal = 0;
+  let cachedLedger = null;
+  const snaps = await db.snapshots.toArray();
+  const tank = knownTank(snaps);
+  for (const snap of snaps) {
+    const path = String(snap.path || '');
+    const data = snap.envelope?.data;
+    if (!data) continue;
+    const supplierPath = path.match(/^\/suppliers\/([^/]+)\/(purchase-history|payment-history|ledger)$/);
+    if (supplierPath && ids.has(supplierPath[1])) {
+      if (supplierPath[2] === 'ledger' && data.summary) {
+        if (!cachedLedger || String(snap.savedAt || '') > String(cachedLedger.savedAt || '')) {
+          cachedLedger = { ...data, savedAt: snap.savedAt };
+        }
+      }
+      if (supplierPath[2] === 'purchase-history') {
+        purchaseTotal = Math.max(purchaseTotal, Number(data.pagination?.total) || 0);
+        for (const item of data.items || []) rememberHistoryRow(purchases, item, false);
+      }
+      if (supplierPath[2] === 'payment-history') {
+        for (const item of data.items || []) rememberHistoryRow(payments, item, false);
+      }
+    }
+    if (path === '/lpg-receipts') {
+      for (const item of data.items || []) {
+        if (supplierOwnsRecord(item, ids)) rememberHistoryRow(purchases, item, false);
+      }
+    }
+    if (path === '/payments') {
+      for (const item of data.items || []) {
+        if (!supplierOwnsRecord(item, ids) || (item.paymentType && item.paymentType !== 'pay')) continue;
+        rememberHistoryRow(payments, item, false);
+      }
+    }
+    if (/^\/lpg-receipts\/[^/]+$/.test(path) && data.receiptNumber && supplierOwnsRecord(data, ids)) {
+      rememberHistoryRow(purchases, data, false);
+    }
+    if (/^\/payments\/[^/]+$/.test(path) && data.paymentNumber && supplierOwnsRecord(data, ids) && data.paymentType === 'pay') {
+      rememberHistoryRow(payments, data, false);
+    }
+  }
+  for (const row of await allLpgReceipts()) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!supplierOwnsRecord(record, ids)) continue;
+    const cached = purchases.get(String(record._id));
+    const preferMoney = row.syncStatus !== 'synced'
+      || !cached
+      || roundMoney(record.totalPurchaseAmount) !== roundMoney(cached.totalPurchaseAmount)
+      || roundMoney(record.paidAmount) !== roundMoney(cached.paidAmount);
+    rememberHistoryRow(purchases, {
+      ...record,
+      provisional: row.syncStatus !== 'synced' || record.provisional === true,
+    }, preferMoney);
+  }
+  const localPayments = await allPayments();
+  for (const row of localPayments) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!supplierOwnsRecord(record, ids) || record.paymentType !== 'pay') continue;
+    rememberHistoryRow(payments, {
+      ...record,
+      provisional: row.syncStatus !== 'synced' || record.provisional === true,
+    }, row.syncStatus !== 'synced');
+  }
+  const savedPurchases = [...purchases.values()].filter((purchase) => !purchase.provisional).length;
+  return {
+    purchases: [...purchases.values()],
+    payments: [...payments.values()],
+    tank,
+    cachedLedger,
+    historyComplete: !purchaseTotal || savedPurchases >= purchaseTotal,
+  };
+}
+
+async function buildSupplierDetail(id, extras = {}) {
+  const { ids, supplier } = await supplierAliasIds(id);
+  for (const item of [...(extras.purchases || []), ...(extras.payments || [])]) {
+    const owner = partyId(item?.supplierId);
+    if (owner) ids.add(owner);
+  }
+  const collected = await collectSupplierHistory(ids);
+  const purchases = new Map(collected.purchases.map((item) => [String(item._id || item.receiptNumber), item]));
+  const payments = new Map(collected.payments.map((item) => [String(item._id || item.paymentNumber), item]));
+  for (const item of extras.purchases || []) rememberHistoryRow(purchases, item, false);
+  for (const item of extras.payments || []) {
+    if (item?.paymentType && item.paymentType !== 'pay') continue;
+    rememberHistoryRow(payments, item, false);
+  }
+  const localSupplier = supplier ? rowRecord(supplier) : null;
+  const cached = extras.ledger || collected.cachedLedger;
+  if (!localSupplier && !cached && !purchases.size && !payments.size) return null;
+  return assembleSupplierHistory({
+    supplier: localSupplier,
+    cachedSupplier: cached?.supplier || null,
+    cachedSummary: cached?.summary || null,
+    purchases: [...purchases.values()],
+    payments: [...payments.values()],
+    tank: collected.tank,
+    historyComplete: collected.historyComplete,
+  });
+}
+
 async function customerLedger(id) {
   const customer = await findCustomer(id);
   if (!customer) return null;
@@ -3831,6 +4422,160 @@ async function supplierLedger(id) {
   });
 }
 
+function accountOwns(record, ids, field) {
+  return ids.has(partyId(record?.[field]));
+}
+
+async function accountAliasIds(id) {
+  const ids = new Set([String(id || '')].filter(Boolean));
+  const account = await findAccount(id);
+  if (account) {
+    ids.add(String(account.localId));
+    if (account.serverId) ids.add(String(account.serverId));
+    const recordId = rowRecord(account)._id;
+    if (recordId) ids.add(String(recordId));
+  }
+  return { ids, account };
+}
+
+function rememberAccountTransaction(map, item, prefer) {
+  if (!item) return;
+  const key = String(item._id || item.transactionNumber || '');
+  if (!key) return;
+  const existing = map.get(key);
+  if (!existing || prefer) map.set(key, { ...existing, ...item, provisional: prefer ? item.provisional === true : existing?.provisional });
+}
+
+async function collectAccountBook(ids) {
+  const transactions = new Map();
+  let transactionTotal = 0;
+  let cachedLedger = null;
+  const snaps = await db.snapshots.toArray();
+  const paymentItems = [];
+  const expenseItems = [];
+  for (const snap of snaps) {
+    const path = String(snap.path || '');
+    const data = snap.envelope?.data;
+    if (!data) continue;
+    const accountPath = path.match(/^\/accounts\/([^/]+)\/(ledger|transactions)$/);
+    if (accountPath && ids.has(accountPath[1])) {
+      if (accountPath[2] === 'ledger' && data.summary) cachedLedger = data;
+      if (accountPath[2] === 'transactions') {
+        transactionTotal = Math.max(transactionTotal, Number(data.pagination?.total) || 0);
+        for (const item of data.items || []) rememberAccountTransaction(transactions, item, false);
+      }
+    }
+    if (path === '/payments') paymentItems.push(...(data.items || []));
+    if (path === '/expenses') expenseItems.push(...(data.items || []));
+  }
+  for (const item of paymentItems) {
+    if (!accountOwns(item, ids, 'accountId') || transactions.has(String(item._id))) continue;
+    rememberAccountTransaction(transactions, presentAccountPayment(item), false);
+  }
+  for (const item of expenseItems) {
+    if (!accountOwns(item, ids, 'paidFromAccountId') || transactions.has(String(item._id))) continue;
+    rememberAccountTransaction(transactions, presentAccountExpense(item), false);
+  }
+  const takeLocal = (row, item) => {
+    if (!item) return;
+    const fresh = !row.serverId;
+    rememberAccountTransaction(transactions, {
+      ...item,
+      provisional: row.syncStatus !== 'synced' || item.provisional === true,
+      fresh: fresh && row.syncStatus !== 'synced',
+    }, row.syncStatus !== 'synced');
+  };
+  for (const row of await allPayments()) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!accountOwns(record, ids, 'accountId')) continue;
+    takeLocal(row, presentAccountPayment(record));
+  }
+  for (const row of await allExpenses()) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!accountOwns(record, ids, 'paidFromAccountId')) continue;
+    takeLocal(row, presentAccountExpense(record));
+  }
+  for (const row of await allAssets()) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!accountOwns(record, ids, 'accountId')) continue;
+    takeLocal(row, {
+      ...presentAccountExpense({
+        ...record,
+        expenseAmount: record.purchaseCostAmount,
+        expenseNumber: record.assetCode,
+        expenseDate: record.purchaseDate,
+        vendorPayeeName: record.assetName,
+        categoryCode: record.assetCode,
+        expenseStatus: 'posted',
+        expenseStatusLabel: 'Posted',
+      }),
+      source: 'asset',
+      directionLabel: 'Asset Purchase (Outward)',
+    });
+  }
+  for (const row of await allMaintenanceRecords()) {
+    const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
+    if (!accountOwns(record, ids, 'accountId')) continue;
+    const asset = record.assetId && typeof record.assetId === 'object' ? record.assetId : {};
+    takeLocal(row, {
+      ...presentAccountExpense({
+        ...record,
+        expenseAmount: record.maintenanceCostAmount,
+        expenseNumber: record.maintenanceNumber,
+        expenseDate: record.maintenanceDate,
+        vendorPayeeName: asset.assetName || record.assetName || '',
+        categoryCode: asset.assetCode || '',
+        expenseStatus: 'posted',
+        expenseStatusLabel: 'Posted',
+      }),
+      source: 'maintenance',
+      directionLabel: 'Maintenance (Outward)',
+    });
+  }
+  const saved = [...transactions.values()].filter((item) => !item.provisional).length;
+  return {
+    transactions: [...transactions.values()],
+    cachedLedger,
+    historyComplete: transactionTotal > 0 && saved >= transactionTotal,
+  };
+}
+
+async function buildAccountDetail(id, extras = {}) {
+  const { ids, account } = await accountAliasIds(id);
+  const collected = await collectAccountBook(ids);
+  const transactions = new Map(collected.transactions.map((item) => [String(item._id || item.transactionNumber), item]));
+  for (const item of extras.transactions || []) {
+    const existing = transactions.get(String(item._id || item.transactionNumber || ''));
+    if (existing?.provisional) continue;
+    rememberAccountTransaction(transactions, item, true);
+  }
+  const localAccount = account ? rowRecord(account) : null;
+  const cached = extras.ledger || collected.cachedLedger;
+  if (!localAccount && !cached && !transactions.size) return null;
+  const view = assembleAccountBook({
+    account: localAccount || {},
+    cachedAccount: cached?.account || null,
+    cachedSummary: cached?.summary || null,
+    transactions: [...transactions.values()],
+    historyComplete: collected.historyComplete,
+  });
+  if (cached?.summary && !collected.historyComplete) {
+    const cut = await pendingMoneyFor(id);
+    const editOut = await pendingEditOutflow(id);
+    const current = roundMoney((Number(cached.summary.currentBalanceAmount) || 0) - cut);
+    const totalOutward = roundMoney((Number(view.summary.totalOutward) || 0) + editOut);
+    const totalInward = Number(view.summary.totalInward) || 0;
+    view.summary = {
+      ...view.summary,
+      currentBalanceAmount: current,
+      totalOutward,
+      netMovement: roundMoney(totalInward - totalOutward),
+    };
+    view.account = { ...view.account, currentBalanceAmount: current };
+  }
+  return view;
+}
+
 async function accountLedger(id) {
   const account = await findAccount(id);
   if (!account) return null;
@@ -3856,9 +4601,35 @@ async function accountLedger(id) {
   }, id));
 }
 
+async function inventoryTypeById() {
+  const map = new Map();
+  const remember = (item) => {
+    const id = String(item?._id || item?.itemId || '');
+    const typeId = cylinderTypeKey(item?.cylinderTypeId);
+    if (!id || !typeId) return;
+    const prev = map.get(id) || {};
+    map.set(id, {
+      cylinderTypeId: typeId,
+      itemCategory: item.itemCategory || prev.itemCategory || '',
+    });
+  };
+  for (const item of await cachedInventoryItems()) remember(item);
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    const data = snap.envelope?.data;
+    if (!data) continue;
+    for (const list of [data.items, data.inventoryItems, data.summary?.cylinderCards]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) remember(item);
+    }
+  }
+  return map;
+}
+
 async function adjustStock(items) {
   if (!Array.isArray(items)) return items;
   const effect = await pendingFillEffect();
+  const types = await inventoryTypeById();
   const copy = [];
   for (const item of items) {
     if (!item?._id || item.currentQuantity == null) {
@@ -3866,8 +4637,11 @@ async function adjustStock(items) {
       continue;
     }
     const reserved = await pendingSaleQty(item._id);
+    const known = types.get(String(item._id));
     const afterSales = {
       ...item,
+      cylinderTypeId: cylinderTypeKey(item.cylinderTypeId) || known?.cylinderTypeId || '',
+      itemCategory: item.itemCategory || known?.itemCategory || '',
       currentQuantity: roundMoney(Math.max(0, (Number(item.currentQuantity) || 0) - reserved)),
     };
     copy.push(applyFillToItem(afterSales, effect));
@@ -3931,9 +4705,36 @@ async function patchInventoryForFill(before, after) {
   const afterCounts = fillLineCounts(after);
   const kgDelta = roundMoney(fillUsedKg(after) - fillUsedKg(before));
   const snaps = await db.snapshots.toArray();
+  const typeByItem = new Map();
+  for (const snap of snaps) {
+    const lists = [snap.envelope?.data?.items, snap.envelope?.data?.inventoryItems, snap.envelope?.data?.summary?.cylinderCards];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const id = String(item?._id || item?.itemId || '');
+        const typeId = cylinderTypeKey(item?.cylinderTypeId);
+        if (id && typeId) typeByItem.set(id, typeId);
+      }
+    }
+  }
   for (const snap of snaps) {
     const data = snap.envelope?.data;
     if (!data) continue;
+    if (snap.path === '/sales/form-options' && Array.isArray(data.inventoryItems)) {
+      await db.snapshots.put({
+        ...snap,
+        envelope: {
+          ...snap.envelope,
+          data: {
+            ...data,
+            inventoryItems: data.inventoryItems.map((item) => shiftFilledStock({
+              ...item,
+              cylinderTypeId: cylinderTypeKey(item.cylinderTypeId) || typeByItem.get(String(item._id)) || '',
+            }, beforeCounts, afterCounts)),
+          },
+        },
+      });
+    }
     if (snap.path === '/inventory-items') {
       const next = { ...data };
       if (Array.isArray(data.items)) next.items = data.items.map((item) => shiftFilledStock(item, beforeCounts, afterCounts));
@@ -3977,8 +4778,9 @@ async function withPendingParties(data) {
         outstanding: record.openingBalanceAmount || 0,
       };
     });
-    const seen = new Set(data.customers.map((customer) => String(customer._id)));
-    next.customers = [...extras.filter((customer) => !seen.has(String(customer._id))), ...data.customers];
+    const byId = new Map(extras.map((customer) => [String(customer._id), customer]));
+    const rest = data.customers.filter((customer) => !byId.has(String(customer._id)));
+    next.customers = [...extras, ...rest];
   }
   if (Array.isArray(data.suppliers)) {
     const pending = (await allSuppliers()).filter((row) => row.syncStatus !== 'synced');
@@ -3991,8 +4793,9 @@ async function withPendingParties(data) {
         label: `${record.supplierCode} – ${record.supplierName}`,
       };
     });
-    const seen = new Set(data.suppliers.map((supplier) => String(supplier._id)));
-    next.suppliers = [...extras.filter((supplier) => !seen.has(String(supplier._id))), ...data.suppliers];
+    const byId = new Map(extras.map((supplier) => [String(supplier._id), supplier]));
+    const rest = data.suppliers.filter((supplier) => !byId.has(String(supplier._id)));
+    next.suppliers = [...extras, ...rest];
   }
   const pendingAccounts = (await allAccounts())
     .filter((row) => row.syncStatus !== 'synced' && rowRecord(row).isActive !== false)
@@ -4115,6 +4918,87 @@ function formatRs(value) {
   return `Rs. ${roundMoney(value).toLocaleString('en-US')}`;
 }
 
+function paymentInvoiceFromSale(sale) {
+  const outstanding = roundMoney(sale.outstandingAmount);
+  return {
+    _id: sale._id,
+    invoiceNumber: sale.invoiceNumber,
+    saleNumber: sale.saleNumber || sale.invoiceNumber,
+    invoiceDate: sale.invoiceDate,
+    totalAmount: roundMoney(sale.totalAmount),
+    outstandingAmount: outstanding,
+    paidAmount: roundMoney(sale.paidAmount),
+    refundDueAmount: roundMoney(Math.max(0, -outstanding)),
+    label: `${sale.invoiceNumber} – Outstanding ${formatRs(outstanding)}`,
+  };
+}
+
+async function paymentFormBase() {
+  const snaps = await db.snapshots.toArray();
+  const matches = snaps.filter((snap) => snap.path === '/payments/form-options' && snap.envelope?.data);
+  matches.sort((left, right) => {
+    const leftParty = /"customerId"|"supplierId"/.test(String(left.key || ''));
+    const rightParty = /"customerId"|"supplierId"/.test(String(right.key || ''));
+    if (leftParty !== rightParty) return leftParty ? 1 : -1;
+    return String(right.savedAt || '').localeCompare(String(left.savedAt || ''));
+  });
+  const data = matches[0]?.envelope?.data || {
+    customers: [],
+    suppliers: [],
+    accounts: [],
+    paymentMethods: PAYMENT_METHOD_OPTIONS,
+    directions: [],
+  };
+  const next = { ...data };
+  delete next.customerId;
+  delete next.supplierId;
+  delete next.ledgerBalance;
+  delete next.ledgerBalanceLabel;
+  delete next.customerCreditAmount;
+  delete next.outstandingInvoices;
+  delete next.refundDueInvoices;
+  return next;
+}
+
+async function withPaymentParty(data, params = {}) {
+  const next = { ...(data || {}) };
+  if (params.customerId) {
+    if (next.ledgerBalanceLabel) {
+      Object.assign(next, await withCustomerPaymentOptions(next, params.customerId));
+    }
+    if (!next.ledgerBalanceLabel) {
+      const view = await buildCustomerDetail(params.customerId);
+      const balance = roundMoney(view?.ledger?.summary?.outstandingBalance || 0);
+      const sales = (view?.sales || []).filter((sale) => sale.saleStatus !== 'cancelled' && sale.saleStatus !== 'draft');
+      next.ledgerBalance = balance;
+      next.ledgerBalanceLabel = `${formatRs(balance)} Outstanding`;
+      next.customerCreditAmount = view?.ledger?.summary?.customerCreditAmount ?? roundMoney(Math.max(0, -balance));
+      if (!next.outstandingInvoices?.length) {
+        next.outstandingInvoices = sales.filter((sale) => Number(sale.outstandingAmount) > 0).map(paymentInvoiceFromSale);
+      }
+      if (!next.refundDueInvoices?.length) {
+        next.refundDueInvoices = sales.filter((sale) => Number(sale.outstandingAmount) < 0).map(paymentInvoiceFromSale);
+      }
+      if (params.paymentType === 'refund' && next.refundDueInvoices?.length) {
+        next.outstandingInvoices = next.refundDueInvoices;
+      }
+    }
+  }
+  if (params.supplierId && !next.ledgerBalanceLabel) {
+    const view = await buildSupplierDetail(params.supplierId);
+    const balance = roundMoney(view?.ledger?.summary?.outstandingBalance || 0);
+    next.ledgerBalance = balance;
+    next.ledgerBalanceLabel = `${formatRs(balance)} Outstanding`;
+  }
+  const parties = await withPendingParties({
+    customers: next.customers || [],
+    suppliers: next.suppliers || [],
+  });
+  next.customers = parties.customers;
+  next.suppliers = parties.suppliers;
+  return next;
+}
+
 function dateKey(value) {
   const text = String(value || '');
   const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
@@ -4126,190 +5010,117 @@ function dateKey(value) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function inDateRange(value, start, end) {
-  const key = dateKey(value);
-  if (!key || !start || !end) return false;
-  return key >= start && key <= end;
-}
-
-function bumpMetric(metric, delta) {
-  if (!metric || !delta) return metric;
-  const amount = roundMoney((Number(metric.amount) || 0) + delta);
-  const previous = Number(metric.previousAmount) || 0;
-  const changePercent = previous === 0
-    ? (amount > 0 ? 100 : 0)
-    : Math.round((((amount - previous) / previous) * 100) * 10) / 10;
-  const label = String(metric.changeLabel || '');
-  const suffix = label.includes('vs.') ? label.slice(label.indexOf('vs.')) : '';
-  const sign = changePercent > 0 ? '+' : '';
-  return {
-    ...metric,
-    amount,
-    formattedAmount: formatRs(amount),
-    changePercent,
-    changeLabel: suffix ? `${sign}${changePercent}% ${suffix}` : metric.changeLabel,
-    trend: changePercent > 0 ? 'up' : changePercent < 0 ? 'down' : 'flat',
-  };
-}
-
 async function withDashboardActivity(data) {
-  if (!data?.recentSales) return data;
+  if (!data) return data;
   const sales = await allSales();
   const payments = await allPayments();
   const pendingSales = sales
     .filter((row) => row.syncStatus !== 'synced')
-    .map((row) => ({ row, record: rowRecord(row) }))
-    .filter(({ record }) => record.saleStatus !== 'draft' && record.saleStatus !== 'cancelled');
+    .map((row) => ({
+      serverId: row.serverId,
+      hideIds: [rowRecord(row)._id, row.localId, row.serverId].filter(Boolean),
+      record: { ...rowRecord(row), _id: rowRecord(row)._id || row.localId },
+    }));
   pendingSales.sort((left, right) => String(right.record.createdAt || right.record.invoiceDate || '')
     .localeCompare(String(left.record.createdAt || left.record.invoiceDate || '')));
-
-  const seenSales = new Set();
-  const saleItems = pendingSales.map(({ row, record }) => {
-    [record._id, row.localId, row.serverId].filter(Boolean).forEach((id) => seenSales.add(String(id)));
-    return {
-      saleId: record._id || row.localId,
-      invoiceNumber: record.invoiceNumber || record.saleNumber,
-      customerId: record.customerId || null,
-      customerName: record.customerName || '',
-      customerCode: record.customerCode || '',
-      invoiceDate: record.invoiceDate || null,
-      totalAmount: roundMoney(record.totalAmount),
-      formattedTotalAmount: formatRs(record.totalAmount),
-      saleStatus: record.saleStatus,
-      paymentStatus: record.paymentStatus,
-      provisional: true,
-    };
-  });
-  const recentSales = {
-    ...data.recentSales,
-    items: [
-      ...saleItems,
-      ...(data.recentSales.items || []).filter((item) => !seenSales.has(String(item.saleId))),
-    ].slice(0, Math.max(5, data.recentSales.items?.length || 0)),
-  };
-
   const pendingPayments = payments
     .filter((row) => row.syncStatus !== 'synced' && keepPaymentRow(row, payments))
-    .map((row) => ({ row, record: rowRecord(row) }))
-    .filter(({ record }) => record.paymentStatus !== 'pending');
+    .map((row) => ({
+      serverId: row.serverId,
+      hideIds: [rowRecord(row)._id, row.localId, row.serverId].filter(Boolean),
+      record: { ...rowRecord(row), _id: rowRecord(row)._id || row.localId },
+    }));
   pendingPayments.sort((left, right) => String(right.record.createdAt || right.record.paymentDate || '')
     .localeCompare(String(left.record.createdAt || left.record.paymentDate || '')));
-  const seenPayments = new Set();
-  const paymentItems = pendingPayments.map(({ row, record }) => {
-    [record._id, row.localId, row.serverId].filter(Boolean).forEach((id) => seenPayments.add(String(id)));
-    return {
-      paymentId: record._id || row.localId,
-      receiptNumber: record.paymentNumber,
-      paymentNumber: record.paymentNumber,
-      payeeAccountName: record.partyName || record.accountName || '',
-      partyName: record.partyName || '',
-      paymentType: record.paymentType,
-      paymentDate: record.paymentDate || null,
-      paymentAmount: roundMoney(record.paymentAmount),
-      formattedPaymentAmount: formatRs(record.paymentAmount),
-      paymentStatus: record.paymentStatus,
-      provisional: true,
-    };
+  return applyDashboardActivity(data, pendingSales, pendingPayments);
+}
+
+function rememberInventoryItem(map, item) {
+  const id = String(item?._id || item?.itemId || '');
+  if (!id || item.currentQuantity == null) return;
+  if (!item.itemName && !item.itemCode) return;
+  if (item.accountName && !item.itemCode && !item.itemCategory) return;
+  const prev = map.get(id) || {};
+  const minimumStockLevel = item.minimumStockLevel != null ? item.minimumStockLevel : prev.minimumStockLevel;
+  map.set(id, {
+    ...prev,
+    ...item,
+    _id: id,
+    itemName: item.itemName || prev.itemName || '',
+    itemCode: item.itemCode || prev.itemCode || '',
+    itemCategory: item.itemCategory || prev.itemCategory || '',
+    unitOfMeasure: item.unitOfMeasure || prev.unitOfMeasure || '',
+    cylinderTypeId: cylinderTypeKey(item.cylinderTypeId) || prev.cylinderTypeId || '',
+    currentQuantity: item.currentQuantity,
+    minimumStockLevel,
+    isActive: item.isActive !== false && prev.isActive !== false,
   });
-  const recentPayments = data.recentPayments ? {
-    ...data.recentPayments,
-    items: [
-      ...paymentItems,
-      ...(data.recentPayments.items || []).filter((item) => !seenPayments.has(String(item.paymentId))),
-    ].slice(0, Math.max(5, data.recentPayments.items?.length || 0)),
-  } : data.recentPayments;
+}
 
-  let next = { ...data, recentSales, recentPayments };
-  const periodStart = data.kpis?.periodStart;
-  const periodEnd = data.kpis?.periodEnd;
-  const salesDelta = roundMoney(pendingSales.reduce((sum, { row, record }) => {
-    if (row.serverId || !inDateRange(record.invoiceDate, periodStart, periodEnd)) return sum;
-    return sum + (Number(record.totalAmount) || 0);
-  }, 0));
-  const receivedDelta = roundMoney(pendingPayments.reduce((sum, { row, record }) => {
-    if (row.serverId || (record.paymentType && record.paymentType !== 'receive')) return sum;
-    if (!inDateRange(record.paymentDate, periodStart, periodEnd)) return sum;
-    return sum + (Number(record.paymentAmount) || 0);
-  }, 0));
-
-  if (next.kpis && (salesDelta || receivedDelta)) {
-    const totalSales = bumpMetric(next.kpis.totalSales, salesDelta);
-    const totalReceivedPayment = bumpMetric(next.kpis.totalReceivedPayment, receivedDelta);
-    const outstanding = roundMoney(Math.max(0, (totalSales?.amount || 0) - (totalReceivedPayment?.amount || 0)));
-    next = {
-      ...next,
-      kpis: {
-        ...next.kpis,
-        totalSales,
-        totalReceivedPayment,
-        outstandingReceivable: {
-          ...next.kpis.outstandingReceivable,
-          amount: outstanding,
-          formattedAmount: formatRs(outstanding),
-        },
-      },
-    };
+async function inventoryCatalog(alertItems = []) {
+  const map = new Map();
+  const snaps = await db.snapshots.toArray();
+  for (const snap of snaps) {
+    const data = snap.envelope?.data;
+    if (!data) continue;
+    for (const list of [data.items, data.inventoryItems, data.summary?.cylinderCards]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) rememberInventoryItem(map, item);
+    }
+    if (data.itemCode && data.currentQuantity != null && !Array.isArray(data.items)) {
+      rememberInventoryItem(map, data);
+    }
+    if (Array.isArray(data.lowStockAlerts?.items)) {
+      for (const item of data.lowStockAlerts.items) rememberInventoryItem(map, item);
+    }
   }
+  for (const item of alertItems || []) rememberInventoryItem(map, item);
+  return [...map.values()];
+}
 
-  if (next.salesPaymentTrend?.series && (salesDelta || receivedDelta)) {
-    const series = next.salesPaymentTrend.series.map((point) => ({ ...point }));
-    for (const { row, record } of pendingSales) {
-      if (row.serverId) continue;
-      const point = series.find((item) => item.date === dateKey(record.invoiceDate));
-      if (!point) continue;
-      point.salesAmount = roundMoney((Number(point.salesAmount) || 0) + (Number(record.totalAmount) || 0));
-      point.salesFormattedAmount = formatRs(point.salesAmount);
-      point.differenceAmount = roundMoney(point.salesAmount - (Number(point.receivedAmount) || 0));
-    }
-    for (const { row, record } of pendingPayments) {
-      if (row.serverId || (record.paymentType && record.paymentType !== 'receive')) continue;
-      const point = series.find((item) => item.date === dateKey(record.paymentDate));
-      if (!point) continue;
-      point.receivedAmount = roundMoney((Number(point.receivedAmount) || 0) + (Number(record.paymentAmount) || 0));
-      point.receivedFormattedAmount = formatRs(point.receivedAmount);
-      point.differenceAmount = roundMoney((Number(point.salesAmount) || 0) - point.receivedAmount);
-    }
-    let highestSales = series[0];
-    let highestReceived = series[0];
-    for (const point of series) {
-      if ((point.salesAmount || 0) > (highestSales?.salesAmount || 0)) highestSales = point;
-      if ((point.receivedAmount || 0) > (highestReceived?.receivedAmount || 0)) highestReceived = point;
-    }
-    const average = series.length
-      ? roundMoney(series.reduce((sum, point) => sum + (Number(point.differenceAmount) || 0), 0) / series.length)
-      : 0;
-    const highlights = next.salesPaymentTrend.highlights || {};
-    next = {
-      ...next,
-      salesPaymentTrend: {
-        ...next.salesPaymentTrend,
-        series,
-        highlights: {
-          ...highlights,
-          highestSales: highestSales ? {
-            ...highlights.highestSales,
-            amount: highestSales.salesAmount,
-            formattedAmount: formatRs(highestSales.salesAmount),
-            date: highestSales.date,
-            dateLabel: highestSales.dateLabel,
-          } : highlights.highestSales,
-          highestReceivedPayment: highestReceived ? {
-            ...highlights.highestReceivedPayment,
-            amount: highestReceived.receivedAmount,
-            formattedAmount: formatRs(highestReceived.receivedAmount),
-            date: highestReceived.date,
-            dateLabel: highestReceived.dateLabel,
-          } : highlights.highestReceivedPayment,
-          averageDifference: {
-            ...highlights.averageDifference,
-            amount: average,
-            formattedAmount: formatRs(average),
-          },
-        },
-      },
-    };
-  }
-  return next;
+async function withInventoryAlerts(data, limit = 10) {
+  if (!data) return data;
+  const sales = await allSales();
+  const hasPendingSale = sales.some((row) => {
+    if (row.syncStatus === 'synced') return false;
+    const record = rowRecord(row);
+    return record.saleStatus !== 'draft' && record.saleStatus !== 'cancelled';
+  });
+  const fills = await pendingFillEffect();
+  const hasPendingFill = fills.kg !== 0 || fills.filled.size > 0;
+  if (!hasPendingSale && !hasPendingFill) return data;
+  const catalog = await inventoryCatalog(data.items);
+  if (!catalog.length) return data;
+  const adjusted = await adjustStock(catalog);
+  const built = buildLowStockAlerts(adjusted, limit);
+  return {
+    ...data,
+    ...built,
+    title: data.title || built.title,
+    viewInventoryPath: data.viewInventoryPath || built.viewInventoryPath,
+  };
+}
+
+function operationsSnapshots(snaps) {
+  return snaps
+    .filter((snap) => snap.path === '/dashboard/operations' && snap.envelope?.data?.kpis)
+    .map((snap) => snap.envelope.data);
+}
+
+function operationsForDays(snaps, days) {
+  const all = operationsSnapshots(snaps);
+  if (!all.length) return null;
+  const requested = Number(days) || 90;
+  const exact = all.find((item) => Number(item.kpis?.periodDays) === requested
+    || Number(item.salesPaymentTrend?.periodDays) === requested);
+  if (exact) return exact;
+  const longer = all
+    .filter((item) => (item.salesPaymentTrend?.series?.length || 0) >= requested)
+    .sort((left, right) => left.salesPaymentTrend.series.length - right.salesPaymentTrend.series.length)[0];
+  if (longer) return scaleOperationsOverview(longer, requested);
+  return all.sort((left, right) => (
+    (right.salesPaymentTrend?.series?.length || 0) - (left.salesPaymentTrend?.series?.length || 0)
+  ))[0];
 }
 
 export async function serveGet(config) {
@@ -4330,7 +5141,7 @@ export async function serveGet(config) {
               : idMatch[1] === 'lpg-receipts' ? await findReceipt(idMatch[2])
             : (await allPayments()).find((row) => sameParty(row.localId, idMatch[2]) || sameParty(row.serverId, idMatch[2]));
     if (table) {
-      const record = rowRecord(table);
+      const record = await withStaffNames(rowRecord(table), await knownEmployees());
       if (idMatch[1] === 'employees') {
         return envelope('Employee fetched', { ...record, form: employeeFormOptionsData() });
       }
@@ -4350,47 +5161,45 @@ export async function serveGet(config) {
     }
   }
   if (/^\/customers\/[^/]+\/ledger$/.test(path)) {
+    const view = await buildCustomerDetail(path.split('/')[2]);
+    if (view) return envelope('Customer ledger fetched', view.ledger);
     const ledger = await customerLedger(path.split('/')[2]);
     if (ledger) return ledger;
   }
   if (/^\/customers\/[^/]+\/sales-history$/.test(path)) {
-    const id = path.split('/')[2];
-    const rows = filterSales(await withPendingSalePayments(await allSales()), { ...params, customerId: id });
-    return envelope('Customer sales history fetched', paginate(rows.map(rowRecord), params));
-  }
-  if (/^\/customers\/[^/]+\/payment-history$/.test(path)) {
-    const id = path.split('/')[2];
-    const rows = filterPayments(await allPayments(), { ...params, customerId: id });
-    return envelope('Customer payment history fetched', paginate(rows.map(rowRecord), params));
-  }
-  if (/^\/suppliers\/[^/]+\/ledger$/.test(path)) {
-    const supplier = await findSupplier(path.split('/')[2]);
-    if (supplier && supplier.syncStatus !== 'synced') {
-      const ledger = await supplierLedger(path.split('/')[2]);
-      if (ledger) return ledger;
+    const view = await buildCustomerDetail(path.split('/')[2]);
+    if (view) {
+      return envelope('Customer sales history fetched', paginate(filterCustomerSales(view.sales, params), params));
     }
   }
+  if (/^\/customers\/[^/]+\/payment-history$/.test(path)) {
+    const view = await buildCustomerDetail(path.split('/')[2]);
+    if (view) return envelope('Customer payment history fetched', paginate(view.payments, params));
+  }
+  if (/^\/suppliers\/[^/]+\/ledger$/.test(path)) {
+    const view = await buildSupplierDetail(path.split('/')[2]);
+    if (view) return envelope('Supplier ledger fetched', view.ledger);
+    const ledger = await supplierLedger(path.split('/')[2]);
+    if (ledger) return ledger;
+  }
   if (/^\/suppliers\/[^/]+\/purchase-history$/.test(path)) {
-    const supplier = await findSupplier(path.split('/')[2]);
-    if (supplier && supplier.syncStatus !== 'synced') {
-      return envelope('Supplier purchase history fetched', paginate([], params));
+    const view = await buildSupplierDetail(path.split('/')[2]);
+    if (view) {
+      return envelope('Supplier purchase history fetched', paginate(filterSupplierPurchases(view.purchases, params), params));
     }
   }
   if (/^\/suppliers\/[^/]+\/payment-history$/.test(path)) {
-    const id = path.split('/')[2];
-    const supplier = await findSupplier(id);
-    if (supplier && supplier.syncStatus !== 'synced') {
-      const rows = filterPayments(await allPayments(), { ...params, supplierId: supplier.localId });
-      const alsoServer = supplier.serverId
-        ? filterPayments(await allPayments(), { ...params, supplierId: supplier.serverId })
-        : [];
-      const seen = new Set();
-      const combined = [...rows, ...alsoServer].filter((row) => {
-        if (seen.has(row.localId)) return false;
-        seen.add(row.localId);
-        return true;
-      });
-      return envelope('Supplier payment history fetched', paginate(combined.map(rowRecord), params));
+    const view = await buildSupplierDetail(path.split('/')[2]);
+    if (view) return envelope('Supplier payment history fetched', paginate(view.payments, params));
+  }
+  if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
+    const view = await buildAccountDetail(path.split('/')[2]);
+    if (view) return envelope('Account ledger fetched', { account: view.account, summary: view.summary });
+  }
+  if (/^\/accounts\/[^/]+\/transactions$/.test(path)) {
+    const view = await buildAccountDetail(path.split('/')[2]);
+    if (view) {
+      return envelope('Account transactions fetched', paginate(filterAccountTransactions(view.transactions, params), params));
     }
   }
   if (path === '/customers' && (await allCustomers()).length) {
@@ -4467,12 +5276,20 @@ export async function serveGet(config) {
   if (path === '/dashboard/operations') {
     const listed = await db.snapshots.get(cacheKey(config));
     const snaps = await db.snapshots.toArray();
-    const cached = listed?.envelope?.data
-      || snaps.find((snap) => snap.path === '/dashboard/operations')?.envelope?.data
-      || null;
+    const cached = listed?.envelope?.data || operationsForDays(snaps, params.days);
     if (!cached) return null;
     const data = await withDashboardActivity(cached);
     return listed?.envelope ? { ...listed.envelope, data } : envelope('Operations overview fetched', data);
+  }
+  if (path === '/dashboard/inventory-alerts') {
+    const listed = await db.snapshots.get(cacheKey(config));
+    const snaps = await db.snapshots.toArray();
+    const cached = listed?.envelope?.data
+      || snaps.find((snap) => snap.path === '/dashboard/inventory-alerts')?.envelope?.data
+      || null;
+    if (!cached) return null;
+    const data = await withInventoryAlerts(cached, params.limit || params.alertLimit || 10);
+    return listed?.envelope ? { ...listed.envelope, data } : envelope('Inventory alerts fetched', data);
   }
   if (path === '/lpg-receipts') {
     const localRows = await allLpgReceipts();
@@ -4492,10 +5309,27 @@ export async function serveGet(config) {
         cached.push({ record: item, syncStatus: 'synced' });
       }
     }
-    const records = sortReceiptRecords(filterReceipts([...localRows, ...cached], params).map(rowRecord));
+    const listed = sortReceiptRecords(filterReceipts([...localRows, ...cached], params).map(rowRecord));
+    const people = await knownEmployees();
+    const records = [];
+    for (const record of listed) {
+      records.push(await withStaffNames({
+        ...record,
+        supplierName: record.supplierName || record.supplier?.supplierName || await lookupSupplierName(record.supplierId),
+        receiptStatusLabel: record.receiptStatusLabel || (record.receiptStatus === 'pending' ? 'Pending' : 'Confirmed'),
+      }, people));
+    }
+    const filtered = Boolean(params.search || params.receiptStatus || params.supplierId || params.paymentStatus || params.date || params.startDate || params.endDate);
+    const cachedList = filtered ? null : cachedReceiptList(snaps);
+    const savedCount = records.filter((record) => !isOfflineReceipt(record)).length;
+    const complete = !cachedList || savedCount >= (cachedList.pagination?.total || 0);
+    const changes = localRows.filter((row) => row.syncStatus !== 'synced').map((row) => receiptChange(row));
+    const summary = !filtered && cachedList?.summary && !complete
+      ? applyReceiptSummary(cachedList.summary, changes)
+      : receiptListSummary(records, params);
     return envelope('LPG receipts fetched', {
       ...paginate(records, params),
-      summary: receiptListSummary(records, params),
+      summary,
       meta: { statuses: RECEIPT_STATUSES },
     });
   }
@@ -4517,10 +5351,31 @@ export async function serveGet(config) {
         cached.push({ record: item, syncStatus: 'synced' });
       }
     }
-    const records = sortFillingRecords(filterFillingBatches([...localRows, ...cached], params).map(rowRecord));
+    const tank = snaps.find((snap) => snap.path === '/storage-tanks/dashboard')?.envelope?.data || {};
+    const types = [...((await fillingCatalog()).cylinderTypes || []), ...(await cachedCylinderTypeItems())];
+    const people = await knownEmployees();
+    const listedFills = sortFillingRecords(filterFillingBatches([...localRows, ...cached], params).map((row) => {
+      const record = rowRecord(row);
+      const presented = presentDashboardBatch(record, types);
+      return {
+        ...record,
+        sourceTankName: record.sourceTankName || record.tank?.tankName || tank.tankName || '',
+        cylinderTypeName: record.cylinderTypeName || presented.typeName,
+        operatorName: record.operatorName || record.operator?.fullName || record.operator?.displayName || '',
+        cylinderCount: Number(record.cylinderCount) || presented.cylinderCount,
+        batchStatusLabel: record.batchStatusLabel || (record.batchStatus === 'pending' ? 'Pending' : 'Completed'),
+      };
+    }));
+    const records = [];
+    for (const record of listedFills) records.push(await withStaffNames(record, people));
+    const filtered = Boolean(params.search || params.batchStatus || params.date || params.startDate || params.endDate);
+    const cachedSummary = filtered ? null : cachedFillingSummary(snaps);
+    const changes = localRows
+      .filter((row) => row.syncStatus !== 'synced')
+      .map(fillingChange);
     return envelope('Filling batches fetched', {
       ...paginate(records, params),
-      summary: fillingListSummary(records),
+      summary: cachedSummary ? applyFillingSummary(cachedSummary, changes) : fillingListSummary(records),
       meta: { statuses: FILLING_STATUSES },
     });
   }
@@ -4547,10 +5402,13 @@ export async function serveGet(config) {
     });
   }
   if (path === '/assets') {
-    const records = sortOfflineFirst(
+    const people = await knownEmployees();
+    const listedAssets = sortOfflineFirst(
       filterAssets(unionWithCache(await allAssets(), await cachedListItems('/assets')), params).map(rowRecord),
       'assetCode',
     );
+    const records = [];
+    for (const record of listedAssets) records.push(await withStaffNames(record, people));
     return envelope('Assets fetched', {
       ...paginate(records, params),
       summary: assetListSummary(records),
@@ -4561,10 +5419,13 @@ export async function serveGet(config) {
     });
   }
   if (path === '/expenses') {
-    const records = sortOfflineFirst(
+    const people = await knownEmployees();
+    const listedExpenses = sortOfflineFirst(
       filterExpenses(unionWithCache(await allExpenses(), await cachedListItems('/expenses')), params).map(rowRecord),
       'expenseNumber',
     );
+    const records = [];
+    for (const record of listedExpenses) records.push(await withStaffNames(record, people));
     return envelope('Expenses fetched', {
       ...paginate(records, params),
       summary: expenseListSummary(records),
@@ -4572,10 +5433,13 @@ export async function serveGet(config) {
     });
   }
   if (path === '/maintenance-records') {
-    const records = sortOfflineFirst(
+    const people = await knownEmployees();
+    const listedMaintenance = sortOfflineFirst(
       filterMaintenance(unionWithCache(await allMaintenanceRecords(), await cachedListItems('/maintenance-records')), params).map(rowRecord),
       'maintenanceNumber',
     );
+    const records = [];
+    for (const record of listedMaintenance) records.push(await withStaffNames(record, people));
     return envelope('Maintenance records fetched', {
       ...paginate(records, params),
       meta: { maintenanceTypes: MAINTENANCE_TYPES },
@@ -4602,6 +5466,8 @@ export async function serveGet(config) {
 
   const snap = await db.snapshots.get(cacheKey(config));
   if (!snap?.envelope) {
+    const storedDetail = await storedOperationDetail(path);
+    if (storedDetail) return storedDetail;
     if (/^\/suppliers\/[^/]+\/ledger$/.test(path)) {
       const ledger = await supplierLedger(path.split('/')[2]);
       if (ledger) return ledger;
@@ -4641,15 +5507,18 @@ export async function serveGet(config) {
     if (path === '/maintenance-records/form-options') {
       return envelope('Maintenance form options fetched', await maintenanceFormOptionsData());
     }
+    if (path === '/payments/form-options') {
+      const data = await withPaymentParty(await withPendingParties(await paymentFormBase()), params);
+      return envelope('Payment form options fetched', data);
+    }
     return null;
   }
   const data = await withPendingParties(snap.envelope.data);
-  if (path === '/payments/form-options' && params.customerId) {
-    Object.assign(data, await withCustomerPaymentOptions(data, params.customerId));
-    data.customers = (await withPendingParties({ customers: data.customers || [] })).customers;
+  if (path === '/payments/form-options' && (params.customerId || params.supplierId)) {
+    Object.assign(data, await withPaymentParty(data, params));
   }
   if (path === '/filling-batches/form-options' || path === '/lpg-receipts/form-options') {
-    const adjusted = path === '/filling-batches/form-options' ? await withTankReservation(data) : data;
+    const adjusted = await withTankReservation(data);
     const withEmployees = await withPendingEmployees(adjusted);
     const withTypes = await withPendingCylinderTypes(withEmployees);
     Object.assign(data, withTypes);
@@ -4792,6 +5661,40 @@ export async function mergePendingIntoResponse(config, payload) {
   if (path === '/dashboard/operations') {
     return { ...payload, data: await withDashboardActivity(payload.data) };
   }
+  if (path === '/dashboard/inventory-alerts') {
+    return {
+      ...payload,
+      data: await withInventoryAlerts(payload.data, paramsOf(config).limit || paramsOf(config).alertLimit || 10),
+    };
+  }
+  if (/^\/customers\/[^/]+\/ledger$/.test(path)) {
+    const view = await buildCustomerDetail(path.split('/')[2], { ledger: payload.data });
+    if (view) return { ...payload, data: view.ledger };
+  }
+  if (/^\/customers\/[^/]+\/sales-history$/.test(path)) {
+    const view = await buildCustomerDetail(path.split('/')[2], { sales: payload.data?.items || [] });
+    if (view) {
+      return { ...payload, data: paginate(filterCustomerSales(view.sales, paramsOf(config)), paramsOf(config)) };
+    }
+  }
+  if (/^\/customers\/[^/]+\/payment-history$/.test(path)) {
+    const view = await buildCustomerDetail(path.split('/')[2], { payments: payload.data?.items || [] });
+    if (view) return { ...payload, data: paginate(view.payments, paramsOf(config)) };
+  }
+  if (/^\/suppliers\/[^/]+\/ledger$/.test(path)) {
+    const view = await buildSupplierDetail(path.split('/')[2], { ledger: payload.data });
+    if (view) return { ...payload, data: view.ledger };
+  }
+  if (/^\/suppliers\/[^/]+\/purchase-history$/.test(path)) {
+    const view = await buildSupplierDetail(path.split('/')[2], { purchases: payload.data?.items || [] });
+    if (view) {
+      return { ...payload, data: paginate(filterSupplierPurchases(view.purchases, paramsOf(config)), paramsOf(config)) };
+    }
+  }
+  if (/^\/suppliers\/[^/]+\/payment-history$/.test(path)) {
+    const view = await buildSupplierDetail(path.split('/')[2], { payments: payload.data?.items || [] });
+    if (view) return { ...payload, data: paginate(view.payments, paramsOf(config)) };
+  }
   if (path === '/assets/form-options' || path === '/expenses/form-options' || path === '/maintenance-records/form-options') {
     const fresh = path === '/assets/form-options'
       ? await assetFormOptionsData()
@@ -4833,21 +5736,21 @@ export async function mergePendingIntoResponse(config, payload) {
   const params = paramsOf(config);
   if (!['/customers', '/suppliers', '/accounts', '/employees', '/cylinder-types', '/assets', '/expenses', '/maintenance-records', '/sales', '/payments', '/filling-batches', '/lpg-receipts'].includes(path) || !Array.isArray(payload.data.items)) {
     const data = await withPendingParties(payload.data);
-    if (path === '/payments/form-options' && params.customerId) {
-      const adjusted = await withCustomerPaymentOptions(data, params.customerId);
-      adjusted.customers = (await withPendingParties({ customers: adjusted.customers || [] })).customers;
-      return { ...payload, data: adjusted };
+    if (path === '/payments/form-options' && (params.customerId || params.supplierId)) {
+      return { ...payload, data: await withPaymentParty(data, params) };
     }
     if (path === '/filling-batches/form-options' || path === '/lpg-receipts/form-options') {
-      const adjusted = path === '/filling-batches/form-options' ? await withTankReservation(data) : data;
+      const adjusted = await withTankReservation(data);
       return { ...payload, data: await withPendingCylinderTypes(await withPendingEmployees(adjusted)) };
     }
     if (path === '/employees/form-options') data.nextEmployeeCode = await peekNextEmployeeCode();
     if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
-      return { ...payload, data: await withPendingAccountLedger(data, path.split('/')[2]) };
+      const view = await buildAccountDetail(path.split('/')[2], { ledger: data });
+      if (view) return { ...payload, data: { account: view.account, summary: view.summary } };
     }
     if (/^\/accounts\/[^/]+\/transactions$/.test(path)) {
-      return { ...payload, data: await withPendingAccountTransactions(data, path.split('/')[2], params) };
+      const view = await buildAccountDetail(path.split('/')[2], { transactions: data?.items || [] });
+      if (view) return { ...payload, data: paginate(filterAccountTransactions(view.transactions, params), params) };
     }
     return { ...payload, data: await withPendingCylinderTypes(data) };
   }

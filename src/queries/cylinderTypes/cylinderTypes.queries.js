@@ -38,6 +38,9 @@ export const useDeleteCylinderType = () => {
     mutationFn: deleteCylinderType,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.cylinderTypes.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
     },
   });
 };
@@ -49,6 +52,9 @@ export const useCreateCylinderType = () => {
     mutationFn: createCylinderType,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.cylinderTypes.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
     },
   });
 };
@@ -60,6 +66,9 @@ export const useUpdateCylinderType = () => {
     mutationFn: ({ id, data }) => updateCylinderType(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.cylinderTypes.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
     },
   });
 };

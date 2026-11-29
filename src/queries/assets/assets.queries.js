@@ -42,6 +42,8 @@ export const useCreateAsset = () => {
     mutationFn: createAsset,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
     },
   });
 };
@@ -53,6 +55,8 @@ export const useUpdateAsset = () => {
     mutationFn: ({ id, data }) => updateAsset(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
     },
   });
 };
@@ -64,6 +68,8 @@ export const useDeleteAsset = () => {
     mutationFn: deleteAsset,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
     },
   });
 };

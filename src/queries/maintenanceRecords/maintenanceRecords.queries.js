@@ -42,6 +42,8 @@ export const useCreateMaintenanceRecord = () => {
     mutationFn: createMaintenanceRecord,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
     },
   });
 };
@@ -53,6 +55,8 @@ export const useUpdateMaintenanceRecord = () => {
     mutationFn: ({ id, data }) => updateMaintenanceRecord(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
     },
   });
 };
@@ -64,6 +68,8 @@ export const useDeleteMaintenanceRecord = () => {
     mutationFn: deleteMaintenanceRecord,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
     },
   });
 };

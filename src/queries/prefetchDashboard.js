@@ -8,7 +8,7 @@ import { getLpgReceipts } from '../api/lpgReceipts.api.js'
 import { getUsers } from '../api/users.api.js'
 import { getAuditLogs } from '../api/auditLogs.api.js'
 import { getRoles } from '../api/roles.api.js'
-import { getFillingBatches } from '../api/fillingBatches.api.js'
+import { getFillingBatches, getFillingBatchFormOptions } from '../api/fillingBatches.api.js'
 import { getEmployees } from '../api/employees.api.js'
 import { getPermissions } from '../api/permissions.api.js'
 import { getCurrentUser } from '../api/auth.api.js'
@@ -38,10 +38,10 @@ export const prefetchDashboard = async queryClient => {
     // Operations Overview
     // ========================================
 
-    queryClient.prefetchQuery({
-      queryKey: queryKeys.dashboard.operations(DEFAULT_OPERATIONS_PARAMS),
-      queryFn: () => getOperationsOverview(DEFAULT_OPERATIONS_PARAMS),
-    }),
+    ...[7, 30, 90].map((days) => queryClient.prefetchQuery({
+      queryKey: queryKeys.dashboard.operations({ ...DEFAULT_OPERATIONS_PARAMS, days }),
+      queryFn: () => getOperationsOverview({ ...DEFAULT_OPERATIONS_PARAMS, days }),
+    })),
 
     // ========================================
     // Inventory Alerts
@@ -184,6 +184,11 @@ export const prefetchDashboard = async queryClient => {
     // ========================================
 
     queryClient.prefetchQuery({
+      queryKey: queryKeys.fillingBatches.formOptions(),
+      queryFn: getFillingBatchFormOptions,
+    }),
+
+    queryClient.prefetchQuery({
       queryKey: queryKeys.fillingBatches.list({ search: "", page: 1, limit: 10 }),
 
       queryFn: () =>
@@ -243,6 +248,11 @@ export const prefetchDashboard = async queryClient => {
           page: 1,
           limit: 10,
         })
+    }),
+
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.inventory.list({ search: "", page: 1, limit: 100 }),
+      queryFn: () => getInventoryItems({ search: "", page: 1, limit: 100 }),
     }),
 
     // ========================================

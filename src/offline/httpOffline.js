@@ -45,6 +45,17 @@ function isLocalRecordRequest(config) {
   return /\/local_[^/]+$/.test(path);
 }
 
+function isPartyBalanceRequest(config) {
+  const path = String(config?.url || '').split('?')[0];
+  if (!path.endsWith('/payments/form-options')) return false;
+  const params = config.params || {};
+  return Boolean(params.customerId || params.supplierId);
+}
+
+function isLocalPartyId(value) {
+  return Boolean(value) && !/^[a-f0-9]{24}$/i.test(String(value));
+}
+
 async function offlineResult(config) {
   if (config.skipOffline) return null;
   const method = String(config.method || 'get').toLowerCase();
@@ -68,7 +79,10 @@ export function installOffline(api) {
 
   api.interceptors.request.use(async (config) => {
     if (config.skipOffline) return config;
-    if (navigator.onLine && !isLocalRecordRequest(config)) return config;
+    const params = config.params || {};
+    const localParty = isPartyBalanceRequest(config)
+      && (isLocalPartyId(params.customerId) || isLocalPartyId(params.supplierId));
+    if (navigator.onLine && !isLocalRecordRequest(config) && !localParty) return config;
     const offline = await offlineResult(config);
     if (!offline) return config;
     config.adapter = async () => offline;
@@ -108,7 +122,8 @@ export function installOffline(api) {
       }
 
       const localWriteRejected = isLocalRecordRequest(config) && status === 400;
-      if (config && !config.skipOffline && (!error.response || !navigator.onLine || localWriteRejected)) {
+      const partyBalanceFailed = isPartyBalanceRequest(config) && status >= 400;
+      if (config && !config.skipOffline && (!error.response || !navigator.onLine || localWriteRejected || partyBalanceFailed)) {
         try {
           const offline = await offlineResult(config);
           if (offline) return offline;

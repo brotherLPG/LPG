@@ -25,7 +25,14 @@ export const useCreateEmployee = () => {
 
   return useMutation({
     mutationFn: createEmployee,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.employees.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.employees.all });
+      queryClient.invalidateQueries({ queryKey: ['employeeFormOptions'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+    },
   })
 }
 
@@ -34,7 +41,14 @@ export const useUpdateEmployee = () => {
 
   return useMutation({
     mutationFn: ({ id, data }) => updateEmployee(id, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.employees.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.employees.all });
+      queryClient.invalidateQueries({ queryKey: ['employeeFormOptions'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+    },
   })
 }
 
@@ -43,7 +57,14 @@ export const useDeleteEmployee = () => {
 
   return useMutation({
     mutationFn: deleteEmployee,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.employees.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.employees.all });
+      queryClient.invalidateQueries({ queryKey: ['employeeFormOptions'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assets.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenanceRecords.all });
+    },
   })
 }
 

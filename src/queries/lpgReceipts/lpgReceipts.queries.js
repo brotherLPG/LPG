@@ -42,6 +42,7 @@ export const useCreateLpgReceipt = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all });
     },
   });
 };
@@ -54,6 +55,7 @@ export const useUpdateLpgReceipt = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.lpgReceipts.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all });
     },
   });
 };

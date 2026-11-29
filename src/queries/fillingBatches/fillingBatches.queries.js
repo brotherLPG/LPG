@@ -51,6 +51,8 @@ export const useCreateFillingBatch = () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sales.all });
     },
   });
 };
@@ -64,6 +66,8 @@ export const useUpdateFillingBatch = () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.fillingBatches.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.storageTanks.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sales.all });
     },
   });
 };

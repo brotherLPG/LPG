@@ -214,8 +214,8 @@ function AddPayment() {
     ? automaticAllocation.amounts
     : allocationAmounts;
   const ledgerBalanceLabel =
-    partyFormOptions?.data?.ledgerBalanceLabel ||
-    (formData.customerId ? "Loading..." : "Rs. 0");
+    partyFormOptions?.data?.ledgerBalanceLabel
+    || (formData.customerId && isPartyOptionsLoading ? "Loading..." : "Rs. 0");
 
   const directionOptions = useMemo(() => {
     const fromApi = formOptions?.data?.directions || [];

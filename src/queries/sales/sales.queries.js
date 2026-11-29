@@ -242,6 +242,8 @@ export const useCreateSale = () => {
     mutationFn: createSale,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.sales.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all });
     },
   });
 };
@@ -253,6 +255,8 @@ export const useUpdateSale = () => {
     mutationFn: ({ id, data }) => updateSale(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.sales.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.customers.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all });
     },
   });
 };
