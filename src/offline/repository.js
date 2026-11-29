@@ -677,18 +677,98 @@ function saleTotals(lines, tradeDiscountAmount = 0, amountPaid = 0) {
   };
 }
 
+function ownsCustomer(row, customerId) {
+  const record = rowRecord(row);
+  return sameParty(row?.customerLocalId, customerId) || sameParty(record.customerId, customerId);
+}
+
+function snapshotCustomerOutstanding(snaps, customerId) {
+  let savedAt = '';
+  let value = null;
+  for (const snap of snaps || []) {
+    if (snap.path !== '/sales/form-options' || !Array.isArray(snap.envelope?.data?.customers)) continue;
+    const match = snap.envelope.data.customers.find((item) => sameParty(item?._id, customerId) && item.outstanding != null);
+    if (!match) continue;
+    const at = String(snap.savedAt || '');
+    if (value == null || at >= savedAt) {
+      savedAt = at;
+      value = Number(match.outstanding) || 0;
+    }
+  }
+  return value;
+}
+
+async function outstandingFromSnapshot(customerId, fallback, bag) {
+  let outstanding = Number(fallback) || 0;
+  const sales = bag?.sales || await withPendingSalePayments(await allSales());
+  const freshSaleIds = new Set();
+  for (const row of sales) {
+    if (row.syncStatus === 'synced' || !ownsCustomer(row, customerId)) continue;
+    const record = rowRecord(row);
+    if (record.saleStatus === 'cancelled' || record.saleStatus === 'draft') continue;
+    freshSaleIds.add(String(record._id || row.localId || ''));
+    outstanding += Number(record.outstandingAmount) || 0;
+  }
+  const payments = bag?.payments || await allPayments();
+  for (const row of payments) {
+    if (row.syncStatus === 'synced' || row.origin === 'sale-receipt' || !ownsCustomer(row, customerId)) continue;
+    if (!keepPaymentRow(row, payments)) continue;
+    const record = rowRecord(row);
+    if (record.paymentStatus === 'pending' || record.paymentType === 'pay') continue;
+    const appliedToFresh = (record.allocations || [])
+      .filter((line) => freshSaleIds.has(String(line.saleId || '')))
+      .reduce((sum, line) => sum + (Number(line.amountApplied) || 0), 0);
+    const loose = roundMoney((Number(record.paymentAmount) || 0) - appliedToFresh);
+    if (loose <= 0) continue;
+    outstanding += record.paymentType === 'refund' ? loose : -loose;
+  }
+  return roundMoney(outstanding);
+}
+
+async function customerOutstandingForSale(customerId, fallback, options = {}) {
+  const base = fallback != null ? Number(fallback) || 0 : snapshotCustomerOutstanding(options.bag?.snaps, customerId);
+  if (!options.preferLive) {
+    const { ids, customer } = await customerAliasIds(customerId);
+    const collected = await collectCustomerHistory(ids, options.bag);
+    const localCustomer = customer ? rowRecord(customer) : null;
+    const cached = collected.cachedLedger;
+    if (localCustomer || cached || collected.sales.length || collected.payments.length) {
+      const view = assembleCustomerHistory({
+        customer: localCustomer,
+        cachedCustomer: cached?.customer || null,
+        cachedSummary: cached?.summary || null,
+        sales: collected.sales,
+        payments: collected.payments,
+        returns: collected.returns,
+        historyComplete: collected.historyComplete,
+      });
+      const trusted = Boolean(cached?.summary) || (Number(collected.salesTotal) > 0 && collected.historyComplete);
+      if (trusted && view?.ledger?.summary) return roundMoney(view.ledger.summary.outstandingBalance);
+    }
+  }
+  return outstandingFromSnapshot(customerId, base || 0, options.bag);
+}
+
 async function knownCustomerOutstanding(customerId, maps) {
   const known = maps.customers.get(String(customerId));
-  const base = Number(known?.outstanding) || 0;
-  const sales = await allSales();
-  const extra = sales.reduce((sum, sale) => {
-    if (sale.syncStatus === 'synced') return sum;
-    const record = rowRecord(sale);
-    if (!sameParty(sale.customerLocalId, customerId) && !sameParty(record.customerId, customerId)) return sum;
-    if (record.saleStatus === 'cancelled' || record.saleStatus === 'draft') return sum;
-    return sum + (Number(record.outstandingAmount) || 0);
-  }, 0);
-  return roundMoney(base + extra);
+  return customerOutstandingForSale(customerId, known?.outstanding);
+}
+
+async function withSaleCustomerBalances(data, options = {}) {
+  if (!Array.isArray(data?.customers) || !data.customers.length) return data;
+  const bag = options.bag || {
+    snaps: await db.snapshots.toArray(),
+    sales: await withPendingSalePayments(await allSales()),
+    payments: await allPayments(),
+  };
+  const customers = [];
+  for (const customer of data.customers) {
+    customers.push({
+      ...customer,
+      outstanding: await customerOutstandingForSale(customer._id, customer.outstanding, { ...options, bag }),
+    });
+  }
+  return { ...data, customers };
 }
 
 async function buildSaleRecord(payload, localId) {
@@ -4086,13 +4166,13 @@ function rememberHistoryRow(map, record, preferMoney) {
   map.set(key, merged);
 }
 
-async function collectCustomerHistory(ids) {
+async function collectCustomerHistory(ids, bag) {
   const sales = new Map();
   const payments = new Map();
   const returns = new Map();
   let salesTotal = 0;
   let cachedLedger = null;
-  const snaps = await db.snapshots.toArray();
+  const snaps = bag?.snaps || await db.snapshots.toArray();
   for (const snap of snaps) {
     const path = String(snap.path || '');
     const data = snap.envelope?.data;
@@ -4137,7 +4217,7 @@ async function collectCustomerHistory(ids) {
       rememberHistoryRow(payments, data, false);
     }
   }
-  const localSales = await withPendingSalePayments(await allSales());
+  const localSales = bag?.sales || await withPendingSalePayments(await allSales());
   for (const row of localSales) {
     const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
     if (!customerOwnsRecord(record, row, ids)) continue;
@@ -4150,7 +4230,7 @@ async function collectCustomerHistory(ids) {
       provisional: row.syncStatus !== 'synced' || record.provisional === true,
     }, preferMoney);
   }
-  const localPayments = await allPayments();
+  const localPayments = bag?.payments || await allPayments();
   for (const row of localPayments) {
     if (!keepPaymentRow(row, localPayments)) continue;
     const record = { ...rowRecord(row), _id: rowRecord(row)._id || row.localId };
@@ -4166,6 +4246,7 @@ async function collectCustomerHistory(ids) {
     payments: [...payments.values()],
     returns: [...returns.values()],
     cachedLedger,
+    salesTotal,
     historyComplete: !salesTotal || serverSales >= salesTotal,
   };
 }
@@ -4775,7 +4856,6 @@ async function withPendingParties(data) {
       return {
         ...record,
         label: `${record.customerCode} – ${record.customerName}`,
-        outstanding: record.openingBalanceAmount || 0,
       };
     });
     const byId = new Map(extras.map((customer) => [String(customer._id), customer]));
@@ -5556,6 +5636,7 @@ export async function serveGet(config) {
     });
     const seen = new Set((data.customers || []).map((customer) => String(customer._id)));
     data.customers = [...extras.filter((customer) => !seen.has(String(customer._id))), ...(data.customers || [])];
+    data.customers = (await withSaleCustomerBalances(data)).customers;
   }
   if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
     return { ...snap.envelope, data: await withPendingAccountLedger(data, path.split('/')[2]) };
@@ -5744,6 +5825,9 @@ export async function mergePendingIntoResponse(config, payload) {
       return { ...payload, data: await withPendingCylinderTypes(await withPendingEmployees(adjusted)) };
     }
     if (path === '/employees/form-options') data.nextEmployeeCode = await peekNextEmployeeCode();
+    if (path === '/sales/form-options') {
+      data.customers = (await withSaleCustomerBalances(data, { preferLive: true })).customers;
+    }
     if (/^\/accounts\/[^/]+\/ledger$/.test(path)) {
       const view = await buildAccountDetail(path.split('/')[2], { ledger: data });
       if (view) return { ...payload, data: { account: view.account, summary: view.summary } };
