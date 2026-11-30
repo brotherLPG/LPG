@@ -4982,16 +4982,33 @@ async function withCustomerPaymentOptions(data, customerId) {
     };
   }
   const invoices = await outstandingForCustomer(customerId);
-  const balance = roundMoney(
-    invoices.reduce((sum, invoice) => sum + (Number(invoice.outstandingAmount) || 0), 0)
-      + await customerPaymentDelta(customerId, true)
-  );
   return {
     ...data,
-    outstandingInvoices: invoices,
-    ledgerBalance: balance,
-    ledgerBalanceLabel: `${formatRs(balance)} Outstanding`,
+    outstandingInvoices: invoices.length ? invoices : data.outstandingInvoices,
   };
+}
+
+async function paymentCustomerBalance(customerId) {
+  const { ids, customer } = await customerAliasIds(customerId);
+  const collected = await collectCustomerHistory(ids);
+  const localCustomer = customer ? rowRecord(customer) : null;
+  const cached = collected.cachedLedger;
+  if (!localCustomer && !cached && !collected.sales.length && !collected.payments.length) return null;
+  const view = assembleCustomerHistory({
+    customer: localCustomer,
+    cachedCustomer: cached?.customer || null,
+    cachedSummary: cached?.summary || null,
+    sales: collected.sales,
+    payments: collected.payments,
+    returns: collected.returns,
+    historyComplete: collected.historyComplete,
+  });
+  const trusted = Boolean(cached?.summary) || (Number(collected.salesTotal) > 0 && collected.historyComplete);
+  if (!trusted || view?.ledger?.summary?.outstandingBalance == null) return null;
+  const provisional = Boolean(view.ledger.summary.provisional)
+    || collected.sales.some((sale) => sale.provisional)
+    || collected.payments.some((payment) => payment.provisional);
+  return { summary: view.ledger.summary, provisional };
 }
 
 function formatRs(value) {
@@ -5010,6 +5027,83 @@ function paymentInvoiceFromSale(sale) {
     paidAmount: roundMoney(sale.paidAmount),
     refundDueAmount: roundMoney(Math.max(0, -outstanding)),
     label: `${sale.invoiceNumber} – Outstanding ${formatRs(outstanding)}`,
+  };
+}
+
+function saleBalance(sale) {
+  if (sale.totalAmount != null || sale.amount != null) {
+    return roundMoney((Number(sale.totalAmount ?? sale.amount) || 0) - (Number(sale.returnedAmount) || 0) - (Number(sale.paidAmount) || 0));
+  }
+  return roundMoney(sale.outstandingAmount);
+}
+
+function netCustomerInvoices(sales) {
+  const active = (sales || []).filter((sale) => sale.saleStatus !== 'cancelled' && sale.saleStatus !== 'draft');
+  const byDate = (left, right) => new Date(left.invoiceDate || 0) - new Date(right.invoiceDate || 0);
+  const open = active.filter((sale) => saleBalance(sale) > 0.009).sort(byDate);
+  const creditSales = active.filter((sale) => saleBalance(sale) < -0.009).sort(byDate);
+  let credit = roundMoney(creditSales.reduce((sum, sale) => sum + Math.max(0, -saleBalance(sale)), 0));
+  const invoices = [];
+  for (const sale of open) {
+    let due = saleBalance(sale);
+    if (credit > 0) {
+      const used = Math.min(credit, due);
+      due = roundMoney(due - used);
+      credit = roundMoney(credit - used);
+    }
+    if (due > 0.009) invoices.push(paymentInvoiceFromSale({ ...sale, outstandingAmount: due }));
+  }
+  const refunds = [];
+  for (const sale of creditSales) {
+    if (credit <= 0.009) break;
+    const available = roundMoney(Math.max(0, -saleBalance(sale)));
+    const due = roundMoney(Math.min(available, credit));
+    credit = roundMoney(credit - due);
+    if (due > 0.009) refunds.push(paymentInvoiceFromSale({ ...sale, outstandingAmount: roundMoney(-due) }));
+  }
+  return { invoices, refunds };
+}
+
+function alignInvoicesToBalance(net, balance) {
+  if (balance == null || Number.isNaN(Number(balance))) return net;
+  const target = roundMoney(balance);
+  const invoices = (net.invoices || []).map((invoice) => ({ ...invoice }));
+  const refunds = (net.refunds || []).map((invoice) => ({ ...invoice }));
+  const dueOf = (invoice) => roundMoney(invoice.outstandingAmount);
+  const creditOf = (invoice) => roundMoney(invoice.refundDueAmount || Math.max(0, -dueOf(invoice)));
+  let listed = roundMoney(
+    invoices.reduce((sum, invoice) => sum + Math.max(0, dueOf(invoice)), 0)
+    - refunds.reduce((sum, invoice) => sum + creditOf(invoice), 0)
+  );
+  let gap = roundMoney(listed - target);
+  if (gap > 0.009) {
+    for (const invoice of invoices) {
+      if (gap <= 0.009) break;
+      const due = Math.max(0, dueOf(invoice));
+      const used = Math.min(due, gap);
+      invoice.outstandingAmount = roundMoney(due - used);
+      invoice.refundDueAmount = 0;
+      gap = roundMoney(gap - used);
+    }
+  } else if (gap < -0.009) {
+    let extra = roundMoney(-gap);
+    for (const invoice of refunds) {
+      if (extra <= 0.009) break;
+      const credit = creditOf(invoice);
+      const used = Math.min(credit, extra);
+      const nextCredit = roundMoney(credit - used);
+      invoice.refundDueAmount = nextCredit;
+      invoice.outstandingAmount = roundMoney(-nextCredit);
+      extra = roundMoney(extra - used);
+    }
+    if (extra > 0.009 && invoices.length) {
+      const last = invoices[invoices.length - 1];
+      last.outstandingAmount = roundMoney(Math.max(0, dueOf(last)) + extra);
+    }
+  }
+  return {
+    invoices: invoices.filter((invoice) => dueOf(invoice) > 0.009),
+    refunds: refunds.filter((invoice) => creditOf(invoice) > 0.009),
   };
 }
 
@@ -5040,28 +5134,41 @@ async function paymentFormBase() {
   return next;
 }
 
-async function withPaymentParty(data, params = {}) {
+async function withPaymentParty(data, params = {}, options = {}) {
   const next = { ...(data || {}) };
   if (params.customerId) {
-    if (next.ledgerBalanceLabel) {
-      Object.assign(next, await withCustomerPaymentOptions(next, params.customerId));
-    }
-    if (!next.ledgerBalanceLabel) {
-      const view = await buildCustomerDetail(params.customerId);
-      const balance = roundMoney(view?.ledger?.summary?.outstandingBalance || 0);
-      const sales = (view?.sales || []).filter((sale) => sale.saleStatus !== 'cancelled' && sale.saleStatus !== 'draft');
+    Object.assign(next, await withCustomerPaymentOptions(next, params.customerId));
+    const found = await paymentCustomerBalance(params.customerId);
+    const useLedger = found && (!options.preferLive || found.provisional || !next.ledgerBalanceLabel);
+    if (useLedger) {
+      const balance = roundMoney(found.summary.outstandingBalance);
       next.ledgerBalance = balance;
       next.ledgerBalanceLabel = `${formatRs(balance)} Outstanding`;
-      next.customerCreditAmount = view?.ledger?.summary?.customerCreditAmount ?? roundMoney(Math.max(0, -balance));
+      next.customerCreditAmount = found.summary.customerCreditAmount ?? roundMoney(Math.max(0, -balance));
+    } else if (!next.ledgerBalanceLabel) {
+      const view = await buildCustomerDetail(params.customerId);
+      const sales = (view?.sales || []).filter((sale) => sale.saleStatus !== 'cancelled' && sale.saleStatus !== 'draft');
+      const balance = roundMoney(sales.reduce((sum, sale) => sum + (Number(sale.outstandingAmount) || 0), 0));
+      next.ledgerBalance = balance;
+      next.ledgerBalanceLabel = `${formatRs(balance)} Outstanding`;
+      next.customerCreditAmount = roundMoney(Math.max(0, -balance));
       if (!next.outstandingInvoices?.length) {
         next.outstandingInvoices = sales.filter((sale) => Number(sale.outstandingAmount) > 0).map(paymentInvoiceFromSale);
       }
       if (!next.refundDueInvoices?.length) {
         next.refundDueInvoices = sales.filter((sale) => Number(sale.outstandingAmount) < 0).map(paymentInvoiceFromSale);
       }
-      if (params.paymentType === 'refund' && next.refundDueInvoices?.length) {
-        next.outstandingInvoices = next.refundDueInvoices;
-      }
+    }
+    const history = await buildCustomerDetail(params.customerId);
+    if (history?.sales?.length) {
+      const net = alignInvoicesToBalance(
+        netCustomerInvoices(history.sales),
+        history.ledger?.summary?.outstandingBalance
+      );
+      next.refundDueInvoices = net.refunds;
+      next.outstandingInvoices = params.paymentType === 'refund' ? net.refunds : net.invoices;
+    } else if (params.paymentType === 'refund' && next.refundDueInvoices?.length) {
+      next.outstandingInvoices = next.refundDueInvoices;
     }
   }
   if (params.supplierId && !next.ledgerBalanceLabel) {
@@ -5818,7 +5925,7 @@ export async function mergePendingIntoResponse(config, payload) {
   if (!['/customers', '/suppliers', '/accounts', '/employees', '/cylinder-types', '/assets', '/expenses', '/maintenance-records', '/sales', '/payments', '/filling-batches', '/lpg-receipts'].includes(path) || !Array.isArray(payload.data.items)) {
     const data = await withPendingParties(payload.data);
     if (path === '/payments/form-options' && (params.customerId || params.supplierId)) {
-      return { ...payload, data: await withPaymentParty(data, params) };
+      return { ...payload, data: await withPaymentParty(data, params, { preferLive: true }) };
     }
     if (path === '/filling-batches/form-options' || path === '/lpg-receipts/form-options') {
       const adjusted = await withTankReservation(data);
