@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, Sparkles } from "lucide-react";
+import { ChevronDown, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useGetPaymentFormOptions, useCreatePayment } from "../../queries/payments/payments.queries";
 import { useToast } from "../../utils/GlobalToast";
 import SearchableCustomerSelect from "../../components/SearchableCustomerSelect";
@@ -29,8 +29,11 @@ const formatAccountOptionLabel = (account) => {
   const base =
     account.label ||
     [account.accountCode, account.accountName].filter(Boolean).join(" – ");
-  const balance = Number(account.currentBalanceAmount || 0);
-  return `${base} (Rs. ${balance.toLocaleString()})`;
+  const balance = Number(account.currentBalanceAmount || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${base} (Rs. ${balance})`;
 };
 
 const partyLabel = (party) =>
@@ -100,27 +103,22 @@ function AddPayment() {
   
   // Refs for required fields
   const customerIdRef = useRef(null);
-  const paymentAmountRef = useRef(null);
-  const paymentMethodRef = useRef(null);
-  const accountIdRef = useRef(null);
+  const paymentSeq = useRef(1);
   
   // Error states
   const [customerIdError, setCustomerIdError] = useState("");
-  const [paymentAmountError, setPaymentAmountError] = useState("");
-  const [paymentMethodError, setPaymentMethodError] = useState("");
-  const [accountIdError, setAccountIdError] = useState("");
+  const [paymentRowErrors, setPaymentRowErrors] = useState({});
   
   const [paymentDirection, setPaymentDirection] = useState("receive");
   const [allocationMode, setAllocationMode] = useState("automatic");
   const [selectedInvoices, setSelectedInvoices] = useState([]);
   const [allocationAmounts, setAllocationAmounts] = useState({});
-  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentRows, setPaymentRows] = useState([
+    { id: 1, paymentMethod: "cash", accountId: "", amount: "" },
+  ]);
   const [formData, setFormData] = useState({
     paymentDate:  new Date().toLocaleDateString("en-CA"),
     customerId: "",
-    paymentMethod: "",
-    accountId: "",
-    referenceNumber: "",
   });
   const defaultsApplied = useRef(false);
   const { data: formOptions, isLoading: optionsLoading } = useGetPaymentFormOptions();
@@ -139,12 +137,21 @@ function AddPayment() {
     );
     if (!cashMethod && !cashAccount) return;
     defaultsApplied.current = true;
-    setFormData((previous) => ({
-      ...previous,
-      paymentMethod: previous.paymentMethod || cashMethod?.value || "",
-      accountId: previous.accountId || cashAccount?._id || "",
-    }));
+    setPaymentRows((previous) => previous.map((row, index) => (
+      index === 0
+        ? {
+            ...row,
+            paymentMethod: row.paymentMethod || cashMethod?.value || "cash",
+            accountId: row.accountId || cashAccount?._id || "",
+          }
+        : row
+    )));
   }, [formOptions]);
+
+  const paymentTotal = roundMoney(
+    paymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+  );
+  const paymentAmount = paymentTotal > 0 ? String(paymentTotal) : "";
 
   const isRefund = paymentDirection === "refund";
   const isCustomerReceipt = paymentDirection === "receive";
@@ -182,15 +189,6 @@ function AddPayment() {
         ? formOptions?.data?.customers
         : formOptions?.data?.suppliers) || [],
     [formOptions?.data?.customers, formOptions?.data?.suppliers, isCustomerParty]
-  );
-
-  const paymentMethodOptions = useMemo(
-    () =>
-      (formOptions?.data?.paymentMethods || []).map((method) => ({
-        _id: method.value,
-        label: method.label,
-      })),
-    [formOptions?.data?.paymentMethods]
   );
 
   const accountOptions = useMemo(
@@ -237,7 +235,8 @@ function AddPayment() {
     setAllocationMode("automatic");
     setSelectedInvoices([]);
     setAllocationAmounts({});
-    setPaymentAmount("");
+    setPaymentRows((previous) => previous.map((row) => ({ ...row, amount: "" })));
+    setPaymentRowErrors({});
   };
 
   const handleAllocationModeChange = (mode) => {
@@ -343,32 +342,64 @@ function AddPayment() {
       setCustomerIdError("");
     }
 
-    if (!paymentAmount || parseAmount(paymentAmount) <= 0) {
-      setPaymentAmountError("Payment amount must be greater than 0");
-      if (!hasError) paymentAmountRef.current?.focus();
-      hasError = true;
-    } else {
-      setPaymentAmountError("");
+    const rowErrors = {};
+    let hasAmount = false;
+    paymentRows.forEach((row) => {
+      const amount = Number(row.amount) || 0;
+      if (amount <= 0) return;
+      hasAmount = true;
+      const messages = [];
+      if (!row.paymentMethod) messages.push("Select a payment method");
+      if (!row.accountId) messages.push("Select a payment account");
+      if (messages.length) rowErrors[row.id] = messages.join(". ");
+    });
+    if (!hasAmount) {
+      const targetId = paymentRows[paymentRows.length - 1]?.id;
+      if (targetId) rowErrors[targetId] = rowErrors[targetId] || "Enter a payment amount";
     }
-
-    if (!formData.paymentMethod) {
-      setPaymentMethodError("Payment method is required");
-      if (!hasError) paymentMethodRef.current?.focus();
-      hasError = true;
-    } else {
-      setPaymentMethodError("");
-    }
-
-    if (!formData.accountId) {
-      setAccountIdError("Account is required");
-      if (!hasError) accountIdRef.current?.focus();
-      hasError = true;
-    } else {
-      setAccountIdError("");
-    }
+    setPaymentRowErrors(rowErrors);
+    if (Object.keys(rowErrors).length > 0) hasError = true;
 
     return !hasError;
   };
+
+  const updatePaymentRow = (id, field, value) => {
+    setPaymentRows((previous) => previous.map((row) => (
+      row.id === id ? { ...row, [field]: value } : row
+    )));
+    setPaymentRowErrors((previous) => {
+      if (!previous[id]) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const addPaymentRow = () => {
+    paymentSeq.current += 1;
+    setPaymentRows((previous) => [
+      ...previous,
+      { id: paymentSeq.current, paymentMethod: "cash", accountId: "", amount: "" },
+    ]);
+  };
+
+  const removePaymentRow = (id) => {
+    setPaymentRows((previous) => (previous.length === 1 ? previous : previous.filter((row) => row.id !== id)));
+    setPaymentRowErrors((previous) => {
+      if (!previous[id]) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const activePaymentLines = () => paymentRows
+    .map((row) => ({
+      accountId: row.accountId,
+      paymentMethod: (row.paymentMethod || "cash").toLowerCase(),
+      amount: roundMoney(Number(row.amount) || 0),
+    }))
+    .filter((row) => row.amount > 0);
 
   const clearError = (setErrorFn) => {
     setErrorFn("");
@@ -393,13 +424,15 @@ function AddPayment() {
         return;
       }
 
+      const lines = activePaymentLines();
       const payload = {
         paymentType: paymentDirection,
         paymentDate: formData.paymentDate || null,
-        paymentAmount: parseAmount(paymentAmount) || allocatedTotal,
-        paymentMethod: formData.paymentMethod?.toLowerCase() || 'cash',
-        accountId: formData.accountId,
-        referenceNumber: formData.referenceNumber,
+        paymentAmount: roundMoney(lines.reduce((sum, line) => sum + line.amount, 0)) || allocatedTotal,
+        payments: lines,
+        paymentMethod: lines[0]?.paymentMethod || "cash",
+        accountId: lines[0]?.accountId,
+        referenceNumber: "",
         allocations,
       };
 
@@ -614,128 +647,148 @@ function AddPayment() {
                   Financial Execution Details
                 </h2>
               </div>
-              <div className="p-5 space-y-5">
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
-                      {isRefund
-                        ? "Refund Amount Paid (Rs.)"
-                        : isCustomerReceipt
-                          ? "Payment Amount Received (Rs.)"
-                          : "Payment Amount Paid (Rs.)"}{" "}
-                      <span className="text-rose-500 dark:text-rose-400">*</span>
-                    </label>
-                    <div className="relative">
-                      <button
-                        type="button"
-                        title="Fill remaining amount"
-                        aria-label="Fill remaining amount"
-                        disabled={totalAllocatableAmount <= 0}
-                        onClick={() => {
-                          setPaymentAmount(String(totalAllocatableAmount));
-                          clearError(setPaymentAmountError);
-                        }}
-                        className="absolute left-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-accent-blue transition hover:bg-blue-50 dark:hover:bg-blue-950 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
-                      >
-                        <Sparkles size={15} strokeWidth={1.75} />
-                      </button>
-                      <input
-                        ref={paymentAmountRef}
-                        type="text"
-                        value={paymentAmount}
-                        onChange={(e) => {
-                          setPaymentAmount(e.target.value);
-                          clearError(setPaymentAmountError);
-                        }}
-                        placeholder="50,000"
-                        className={`w-full rounded-md border bg-white dark:bg-gray-900 py-2 pl-10 pr-3 text-sm text-slate-900 dark:text-gray-100 outline-none focus:ring-2 ${
-                          paymentAmountError
-                            ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
-                            : "border-slate-200 dark:border-gray-700 focus:border-[#008951] focus:ring-emerald-100"
-                        }`}
-                      />
-                    </div>
-                    {paymentAmountError && (
-                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{paymentAmountError}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
-                      Payment Method <span className="text-rose-500 dark:text-rose-400">*</span>
-                    </label>
-                    <SearchableCustomerSelect
-                      customers={paymentMethodOptions}
-                      value={formData.paymentMethod}
-                      onChange={(method) => {
-                        handleInputChange("paymentMethod", method?._id || "");
-                        clearError(setPaymentMethodError);
-                      }}
-                      disabled={optionsLoading}
-                      error={Boolean(paymentMethodError)}
-                      placeholder="Select payment method"
-                      getLabel={(method) => method.label}
-                      getSearchText={(method) =>
-                        String(method.label || "").toLowerCase()
-                      }
-                      emptyText="No payment method found"
-                    />
-                    {paymentMethodError && (
-                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{paymentMethodError}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
-                      {isRefund
-                        ? "Pay From Cash / Bank Account"
-                        : "Target Plant Account"}{" "}
-                      <span className="text-rose-500 dark:text-rose-400">*</span>
-                    </label>
-                    <SearchableCustomerSelect
-                      customers={accountOptions}
-                      value={formData.accountId}
-                      onChange={(account) => {
-                        handleInputChange("accountId", account?._id || "");
-                        clearError(setAccountIdError);
-                      }}
-                      disabled={optionsLoading}
-                      error={Boolean(accountIdError)}
-                      placeholder="Select account"
-                      getLabel={(account) => formatAccountOptionLabel(account)}
-                      getSearchText={(account) =>
-                        [
-                          account.accountName,
-                          account.accountCode,
-                          account.label,
-                          account.currentBalanceAmount,
-                        ]
-                          .filter((v) => v != null && v !== "")
-                          .join(" ")
-                          .toLowerCase()
-                      }
-                      emptyText="No account found"
-                    />
-                    {accountIdError && (
-                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{accountIdError}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
-                      Transaction / Cheque Reference No
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.referenceNumber}
-                      onChange={(event) =>
-                        handleInputChange("referenceNumber", event.target.value)
-                      }
-                      placeholder="e.g. TRF-88421"
-                      className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
-                    />
-                  </div>
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="block text-sm font-semibold text-BLUE-dark">
+                    {isRefund
+                      ? "Refunds paid"
+                      : isCustomerReceipt
+                        ? "Payments received"
+                        : "Payments made"}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addPaymentRow}
+                    className="flex items-center gap-1.5 rounded-lg border border-[#1E40AF] px-3 py-1.5 text-sm font-medium text-accent-blue transition"
+                  >
+                    <Plus className="h-4 w-4" /> Add payment
+                  </button>
                 </div>
+                {paymentRows.map((row, index) => (
+                  <div
+                    key={row.id}
+                    className={`rounded-lg border p-3 ${
+                      paymentRowErrors[row.id]
+                        ? "border-rose-300 dark:border-rose-800"
+                        : "border-slate-200 dark:border-gray-700"
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                        <div className="sm:w-44 sm:shrink-0">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                            Method
+                          </label>
+                          <div className="relative">
+                            <select
+                              value={row.paymentMethod}
+                              onChange={(event) => updatePaymentRow(row.id, "paymentMethod", event.target.value)}
+                              className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
+                            >
+                              <option value="">Select method</option>
+                              {(formOptions?.data?.paymentMethods || []).map((method) => (
+                                <option key={method.value} value={method.value}>
+                                  {method.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
+                          </div>
+                        </div>
+                        <div className="sm:w-48 sm:shrink-0">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                            Amount
+                          </label>
+                          <div className="relative">
+                            {index === paymentRows.length - 1 && (
+                              <button
+                                type="button"
+                                title="Fill the remaining amount on the last payment"
+                                aria-label="Fill the remaining amount on the last payment"
+                                disabled={totalAllocatableAmount <= 0}
+                                onClick={() => {
+                                  const others = paymentRows
+                                    .slice(0, -1)
+                                    .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+                                  const nextAmount = roundMoney(Math.max(0, totalAllocatableAmount - others));
+                                  updatePaymentRow(row.id, "amount", nextAmount > 0 ? String(nextAmount) : "");
+                                }}
+                                className="absolute left-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-accent-blue transition hover:bg-blue-50 dark:hover:bg-blue-950 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+                              >
+                                <Sparkles size={15} strokeWidth={1.75} />
+                              </button>
+                            )}
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={row.amount}
+                              onChange={(event) => {
+                                const raw = event.target.value;
+                                if (raw === "" || /^\d*\.?\d{0,2}$/.test(raw)) {
+                                  updatePaymentRow(row.id, "amount", raw);
+                                }
+                              }}
+                              placeholder="0"
+                              className={`w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pr-3 text-sm tabular-nums text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951] ${
+                                index === paymentRows.length - 1 ? "pl-9" : "px-3"
+                              }`}
+                            />
+                          </div>
+                        </div>
+                        {paymentRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removePaymentRow(row.id)}
+                            aria-label="Remove payment"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-gray-700 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                          Account
+                        </label>
+                        <SearchableCustomerSelect
+                          customers={accountOptions}
+                          value={row.accountId}
+                          onChange={(account) => updatePaymentRow(row.id, "accountId", account?._id || "")}
+                          disabled={optionsLoading}
+                          placeholder="Select account"
+                          emptyText="No account found"
+                          getLabel={formatAccountOptionLabel}
+                          getSearchText={(account) =>
+                            [
+                              account.accountName,
+                              account.accountCode,
+                              account.label,
+                              account.currentBalanceAmount,
+                            ]
+                              .filter((value) => value != null && value !== "")
+                              .join(" ")
+                              .toLowerCase()
+                          }
+                          wrapLabel
+                        />
+                      </div>
+                    </div>
+                    {paymentRowErrors[row.id] && (
+                      <p className="mt-2 text-xs text-rose-500 dark:text-rose-400">{paymentRowErrors[row.id]}</p>
+                    )}
+                  </div>
+                ))}
+                <div className="flex items-center justify-between rounded-md bg-slate-50 dark:bg-gray-800 px-3 py-2">
+                  <span className="text-sm text-slate-600 dark:text-gray-400">
+                    {isRefund ? "Total refund" : isCustomerReceipt ? "Total received" : "Total paid"}
+                  </span>
+                  <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-gray-100">
+                    Rs. {paymentTotal.toFixed(2)}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-gray-400">
+                  Each amount is posted to its own account. The total is applied to the invoices below.
+                </p>
               </div>
             </div>
           </div>

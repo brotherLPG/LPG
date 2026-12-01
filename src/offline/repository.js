@@ -3067,15 +3067,61 @@ export async function queueSaleUpdate(id, payload) {
   return envelope('Sale updated on this computer', record);
 }
 
+function splitAllocationsAcrossLines(allocations, lines) {
+  const pool = (allocations || []).map((line) => ({
+    ...line,
+    amountApplied: roundMoney(line.amountApplied),
+  }));
+  return lines.map((line) => {
+    let budget = line.amount;
+    const slice = [];
+    while (budget > 0.009 && pool.length) {
+      const next = pool[0];
+      const take = roundMoney(Math.min(budget, Number(next.amountApplied) || 0));
+      if (take <= 0) {
+        pool.shift();
+        continue;
+      }
+      slice.push({ ...next, amountApplied: take });
+      next.amountApplied = roundMoney(next.amountApplied - take);
+      budget = roundMoney(budget - take);
+      if (next.amountApplied <= 0.009) pool.shift();
+    }
+    return slice;
+  });
+}
+
 export async function queuePaymentCreate(payload) {
+  const sourceLines = Array.isArray(payload.payments) && payload.payments.length
+    ? payload.payments
+      .map((line) => ({
+        accountId: line.accountId,
+        paymentMethod: line.paymentMethod || 'cash',
+        amount: roundMoney(line.amount ?? line.paymentAmount ?? 0),
+        referenceNumber: line.referenceNumber || '',
+      }))
+      .filter((line) => line.amount > 0)
+    : [{
+      accountId: payload.accountId,
+      paymentMethod: payload.paymentMethod || 'cash',
+      amount: roundMoney(payload.paymentAmount),
+      referenceNumber: payload.referenceNumber || '',
+    }];
+  if (Array.isArray(payload.payments)) {
+    payload.payments = sourceLines;
+    payload.paymentAmount = roundMoney(sourceLines.reduce((sum, line) => sum + line.amount, 0));
+    if (sourceLines[0]) {
+      payload.accountId = sourceLines[0].accountId;
+      payload.paymentMethod = sourceLines[0].paymentMethod;
+    }
+  }
+  const allocationSlices = splitAllocationsAcrossLines(payload.allocations, sourceLines);
   for (const line of payload.allocations || []) {
     if (line.saleId && isLocalId(line.saleId)) {
       const sale = await findSale(line.saleId);
       if (!sale) throw offlineReject('That invoice is not on this computer.');
     }
   }
-  const localId = newLocalId();
-  const record = await buildPaymentRecord(payload, localId);
   const dependsOn = [];
   if (isLocalId(payload.customerId)) {
     const createOp = await pendingCreate('customer', payload.customerId);
@@ -3087,10 +3133,13 @@ export async function queuePaymentCreate(payload) {
     const createOp = await pendingCreate('supplier', payload.supplierId);
     if (createOp) dependsOn.push(createOp.operationId);
   }
-  if (isLocalId(payload.accountId)) {
-    const account = await findAccount(payload.accountId);
+  const seenAccounts = new Set();
+  for (const line of sourceLines) {
+    if (!isLocalId(line.accountId) || seenAccounts.has(String(line.accountId))) continue;
+    seenAccounts.add(String(line.accountId));
+    const account = await findAccount(line.accountId);
     if (!account) throw offlineReject('Select an account saved on this computer.');
-    const createOp = await pendingCreate('account', payload.accountId);
+    const createOp = await pendingCreate('account', line.accountId);
     if (createOp) dependsOn.push(createOp.operationId);
   }
   for (const line of payload.allocations || []) {
@@ -3105,17 +3154,36 @@ export async function queuePaymentCreate(payload) {
       if (createOp) dependsOn.push(createOp.operationId);
     }
   }
-  await db.payments.put({
-    localId,
-    serverId: '',
-    syncStatus: 'pending',
-    customerLocalId: String(payload.customerId || ''),
-    origin: 'local',
-    record,
-    updatedAt: record.updatedAt,
-  });
-  await enqueue({ entity: 'payment', action: 'create', localId, payload, dependsOn });
-  return envelope('Payment saved on this computer', record);
+  let primaryId = '';
+  let primaryRecord = null;
+  for (let index = 0; index < sourceLines.length; index += 1) {
+    const line = sourceLines[index];
+    const lineId = newLocalId();
+    const lineRecord = await buildPaymentRecord({
+      ...payload,
+      accountId: line.accountId,
+      paymentMethod: line.paymentMethod,
+      paymentAmount: line.amount,
+      referenceNumber: line.referenceNumber || '',
+      allocations: allocationSlices[index],
+    }, lineId);
+    if (!primaryId) {
+      primaryId = lineId;
+      primaryRecord = lineRecord;
+    }
+    await db.payments.put({
+      localId: lineId,
+      serverId: '',
+      syncStatus: 'pending',
+      customerLocalId: String(payload.customerId || ''),
+      origin: index === 0 ? 'local' : 'payment-split',
+      splitGroupId: primaryId,
+      record: lineRecord,
+      updatedAt: lineRecord.updatedAt,
+    });
+  }
+  await enqueue({ entity: 'payment', action: 'create', localId: primaryId, payload, dependsOn });
+  return envelope('Payment saved on this computer', primaryRecord);
 }
 
 function filterCustomers(rows, params) {
@@ -6242,6 +6310,18 @@ export async function applyServerResult(localId, entity, serverRecord) {
     const nextPosted = postedMoney(serverRecord, entity);
     if (previous.accountId && previous.amount) await patchAccountBalance(previous.accountId, previous.amount);
     if (nextPosted.accountId && nextPosted.amount) await patchAccountBalance(nextPosted.accountId, -nextPosted.amount);
+  }
+  if (entity === 'payment') {
+    const payments = await allPayments();
+    for (const payment of payments) {
+      if (payment.origin === 'payment-split' && payment.splitGroupId === localId && payment.syncStatus !== 'synced') {
+        await db.payments.put({
+          ...payment,
+          syncStatus: 'synced',
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
   }
   if (entity === 'sale') {
     const payments = await allPayments();
