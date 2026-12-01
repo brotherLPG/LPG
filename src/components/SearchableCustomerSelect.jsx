@@ -57,6 +57,7 @@ function SearchableCustomerSelect({
   getSearchText = customerSearchText,
   emptyText = "No customer found",
   triggerRef,
+  wrapLabel = false,
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -199,7 +200,7 @@ function SearchableCustomerSelect({
                       aria-selected={isSelected}
                       onMouseEnter={() => setHighlight(index)}
                       onClick={() => choose(customer)}
-                      className={`w-full px-3 py-2 text-left text-sm ${
+                      className={`w-full px-3 py-2 text-left text-sm whitespace-normal break-words ${
                         isHighlighted
                           ? "bg-blue-600 text-white"
                           : isSelected
@@ -239,13 +240,13 @@ function SearchableCustomerSelect({
             if (!open) openMenu();
           }
         }}
-        className={`flex w-full items-center justify-between rounded-md border bg-white dark:bg-gray-900 py-2 pl-3 pr-3 text-left text-sm outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-slate-50 dark:disabled:bg-gray-800 ${
+        className={`flex w-full items-start justify-between gap-2 rounded-md border bg-white dark:bg-gray-900 py-2 pl-3 pr-3 text-left text-sm outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-slate-50 dark:disabled:bg-gray-800 ${
           error
             ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
             : "border-slate-200 dark:border-gray-700 focus:border-[#008951] focus:ring-emerald-100"
         }`}
       >
-        <span className={`truncate ${selected ? "text-slate-700 dark:text-gray-300" : "text-slate-500 dark:text-gray-400"}`}>
+        <span className={`min-w-0 flex-1 ${wrapLabel ? "whitespace-normal break-words" : "truncate"} ${selected ? "text-slate-700 dark:text-gray-300" : "text-slate-500 dark:text-gray-400"}`}>
           {selected ? getLabel(selected) : placeholder}
         </span>
         <ChevronDown

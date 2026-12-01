@@ -67,6 +67,15 @@ function AddSales() {
       maximumFractionDigits: 2,
     })}`;
 
+  const accountOptionLabel = (account) => {
+    const name = account.label || [account.accountCode, account.accountName].filter(Boolean).join(" – ");
+    const balance = Number(account.currentBalanceAmount || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return `${name} (Rs. ${balance})`;
+  };
+
   const createSaleMutation = useCreateSale();
 
 
@@ -469,90 +478,72 @@ function AddSales() {
                         : "border-slate-200 dark:border-gray-700"
                     }`}
                   >
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
-                          Method
-                        </label>
-                        <div className="relative">
-                          <select
-                            value={row.paymentMethod}
-                            onChange={(e) => updatePayment(row.id, "paymentMethod", e.target.value)}
-                            className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
-                          >
-                            <option value="">Select method</option>
-                            {saleTypesOptions.map((type) => (
-                              <option key={type.value} value={type.value}>
-                                {type.label}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                        <div className="sm:w-44 sm:shrink-0">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                            Method
+                          </label>
+                          <div className="relative">
+                            <select
+                              value={row.paymentMethod}
+                              onChange={(e) => updatePayment(row.id, "paymentMethod", e.target.value)}
+                              className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
+                            >
+                              <option value="">Select method</option>
+                              {saleTypesOptions.map((type) => (
+                                <option key={type.value} value={type.value}>
+                                  {type.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
+                          </div>
                         </div>
+                        <div className="sm:w-48 sm:shrink-0">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                            Amount
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={row.amount}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "" || /^\d*\.?\d{0,2}$/.test(raw)) {
+                                updatePayment(row.id, "amount", raw);
+                              }
+                            }}
+                            placeholder="0"
+                            className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm tabular-nums text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951]"
+                          />
+                        </div>
+                        {payments.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removePaymentRow(row.id)}
+                            aria-label="Remove payment"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-gray-700 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                       <div>
                         <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
                           Account
                         </label>
-                        <div className="relative">
-                          <select
-                            value={row.accountId}
-                            onChange={(e) => updatePayment(row.id, "accountId", e.target.value)}
-                            disabled={optionsLoading}
-                            className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
-                          >
-                            <option value="">Select account</option>
-                            {accounts.map((account) => (
-                              <option key={account._id} value={account._id}>
-                                {`${account.label || `${account.accountCode} - ${account.accountName}`} (Rs. ${Number(account.currentBalanceAmount || 0).toLocaleString()})`}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
-                          Amount
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={row.amount}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            if (raw === "" || /^\d*\.?\d{0,2}$/.test(raw)) {
-                              updatePayment(row.id, "amount", raw);
-                            }
-                          }}
-                          placeholder="0"
-                          className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951]"
+                        <SearchableCustomerSelect
+                          customers={accounts}
+                          value={row.accountId}
+                          onChange={(account) => updatePayment(row.id, "accountId", account?._id || "")}
+                          disabled={optionsLoading}
+                          placeholder="Select account"
+                          emptyText="No account found"
+                          getLabel={accountOptionLabel}
+                          getSearchText={(account) => accountOptionLabel(account).toLowerCase()}
+                          wrapLabel
                         />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
-                          Reference
-                        </label>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={row.referenceNumber}
-                            onChange={(e) => updatePayment(row.id, "referenceNumber", e.target.value)}
-                            placeholder="Optional"
-                            maxLength={80}
-                            className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951]"
-                          />
-                          {payments.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removePaymentRow(row.id)}
-                              aria-label="Remove payment"
-                              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-gray-700 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
                       </div>
                     </div>
                     {paymentRowErrors[row.id] && (
