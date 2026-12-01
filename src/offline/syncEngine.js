@@ -109,6 +109,18 @@ async function readyPayload(operation) {
       payload.allocations.push(next);
     }
   }
+  if (Array.isArray(payload.payments)) {
+    payload.payments = [];
+    for (const line of operation.payload.payments) {
+      const next = { ...line };
+      if (next.accountId) {
+        const resolved = await resolveId(next.accountId);
+        if (!resolved) return null;
+        next.accountId = resolved;
+      }
+      payload.payments.push(next);
+    }
+  }
   if (Array.isArray(payload.lineItems)) {
     payload.lineItems = payload.lineItems.map((line) => ({
       inventoryItemId: line.inventoryItemId,

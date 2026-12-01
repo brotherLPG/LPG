@@ -2859,7 +2859,70 @@ export async function queueReceiptUpdate(id, payload) {
   return envelope('LPG receipt updated on this computer', record);
 }
 
+async function receiptsForStoredSale(saleRow) {
+  const ids = new Set(saleIdentityKeys(saleRow).map(String));
+  const payments = await allPayments();
+  const lines = [];
+  for (const row of payments) {
+    const payment = rowRecord(row);
+    if (payment.paymentType === 'refund' || payment.paymentType === 'pay') continue;
+    const allocated = (payment.allocations || []).some((line) => ids.has(String(partyId(line.saleId) || '')));
+    const linked = (row.origin === 'sale-receipt' && (row.saleLocalId === saleRow.localId || ids.has(String(row.saleServerId || ''))))
+      || ids.has(String(partyId(payment.saleId) || ''))
+      || allocated;
+    if (!linked) continue;
+    const method = payment.paymentMethod || '';
+    lines.push({
+      _id: payment._id || row.localId,
+      paymentNumber: payment.paymentNumber || '',
+      accountId: payment.accountId || null,
+      accountName: payment.accountName || '',
+      paymentMethod: method,
+      paymentMethodLabel: payment.paymentMethodLabel || paymentMethodLabel(method),
+      amount: roundMoney(payment.paymentAmount),
+      referenceNumber: payment.referenceNumber || '',
+    });
+  }
+  return lines;
+}
+
+function collectSaleReceiptLines(payload) {
+  const lines = Array.isArray(payload?.payments) ? payload.payments : null;
+  if (lines) {
+    return lines
+      .map((line) => ({
+        accountId: line?.accountId || '',
+        paymentMethod: line?.paymentMethod || 'cash',
+        amount: roundMoney(line?.amount ?? line?.paymentAmount ?? 0),
+        referenceNumber: line?.referenceNumber || '',
+      }))
+      .filter((line) => line.amount > 0);
+  }
+  if (Number(payload?.amountPaid) > 0) {
+    return [{
+      accountId: payload.accountId || '',
+      paymentMethod: payload.paymentMethod || 'cash',
+      amount: roundMoney(payload.amountPaid),
+      referenceNumber: payload.referenceNumber || '',
+    }];
+  }
+  return [];
+}
+
 export async function queueSaleCreate(payload) {
+  const receiptLines = collectSaleReceiptLines(payload);
+  if (Array.isArray(payload.payments)) {
+    payload.amountPaid = roundMoney(receiptLines.reduce((sum, line) => sum + line.amount, 0));
+    payload.payments = receiptLines;
+    if (receiptLines.length) {
+      const methods = [...new Set(receiptLines.map((line) => line.paymentMethod).filter(Boolean))];
+      payload.accountId = receiptLines[0].accountId;
+      payload.paymentMethod = methods.length === 1 ? methods[0] : receiptLines[0].paymentMethod;
+      payload.referenceNumber = receiptLines.length === 1
+        ? receiptLines[0].referenceNumber
+        : (receiptLines.find((line) => line.referenceNumber)?.referenceNumber || '');
+    }
+  }
   const customer = await findCustomer(payload.customerId);
   if (!customer && isLocalId(payload.customerId)) {
     throw offlineReject('Select a customer saved on this computer.');
@@ -2884,75 +2947,99 @@ export async function queueSaleCreate(payload) {
     const createOp = await pendingCreate('customer', payload.customerId);
     if (createOp) dependsOn.push(createOp.operationId);
   }
-  if (isLocalId(payload.accountId)) {
-    const account = await findAccount(payload.accountId);
+  const seenAccounts = new Set();
+  for (const line of receiptLines) {
+    if (!isLocalId(line.accountId) || seenAccounts.has(String(line.accountId))) continue;
+    seenAccounts.add(String(line.accountId));
+    const account = await findAccount(line.accountId);
     if (!account) throw offlineReject('Select an account saved on this computer.');
-    const createOp = await pendingCreate('account', payload.accountId);
+    const createOp = await pendingCreate('account', line.accountId);
     if (createOp) dependsOn.push(createOp.operationId);
   }
   await enqueue({ entity: 'sale', action: 'create', localId, payload: serverPayload, dependsOn });
-  if (!payload.saveAsDraft && Number(payload.amountPaid) > 0) {
-    const paymentId = newLocalId();
+  const postedReceipts = payload.saveAsDraft ? [] : receiptLines;
+  if (postedReceipts.length) {
     const now = new Date().toISOString();
     const maps = await catalogMaps();
-    const account = maps.accounts.get(String(payload.accountId || ''));
-    const accountName = account ? `${account.accountCode || ''} – ${account.accountName}` : '';
-    if (accountName) {
-      record.accountId = payload.accountId;
-      record.accountName = accountName;
-      record.paymentMethodLabel = paymentMethodLabel(payload.paymentMethod || 'cash');
-      await db.sales.put({
-        localId,
+    const receiptViews = [];
+    for (const line of postedReceipts) {
+      const paymentId = newLocalId();
+      const account = maps.accounts.get(String(line.accountId || ''));
+      const accountName = account ? `${account.accountCode || ''} – ${account.accountName}` : '';
+      const method = line.paymentMethod || 'cash';
+      receiptViews.push({
+        _id: paymentId,
+        paymentNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
+        accountId: line.accountId,
+        accountName,
+        paymentMethod: method,
+        paymentMethodLabel: paymentMethodLabel(method),
+        amount: line.amount,
+        referenceNumber: line.referenceNumber || '',
+      });
+      const payment = {
+        _id: paymentId,
+        paymentNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
+        receiptNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
+        paymentDate: payload.invoiceDate || now,
+        paymentType: 'receive',
+        paymentTypeLabel: 'Customer Receipt',
+        direction: 'receive',
+        directionLabel: directionLabelFor('receive'),
+        customerId: payload.customerId,
+        partyName: record.customerName,
+        partyCode: record.customerCode,
+        accountId: line.accountId,
+        accountName,
+        paymentAmount: line.amount,
+        paymentMethod: method,
+        paymentMethodLabel: paymentMethodLabel(method),
+        paymentStatus: 'recorded',
+        paymentStatusLabel: 'Recorded',
+        referenceNumber: line.referenceNumber || '',
+        remarks: 'Received with invoice',
+        allocations: [{
+          saleId: localId,
+          amountApplied: line.amount,
+          invoiceNumber: record.invoiceNumber,
+        }],
+        appliedToInvoice: record.invoiceNumber,
+        appliedToInvoices: [record.invoiceNumber],
+        provisional: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.payments.put({
+        localId: paymentId,
         serverId: '',
         syncStatus: 'pending',
         customerLocalId: String(payload.customerId),
-        origin: 'local',
-        record,
-        payload: serverPayload,
-        updatedAt: record.updatedAt,
+        origin: 'sale-receipt',
+        saleLocalId: localId,
+        record: payment,
+        updatedAt: now,
       });
     }
-    const payment = {
-      _id: paymentId,
-      paymentNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
-      receiptNumber: `OFF-${paymentId.slice(-6).toUpperCase()}`,
-      paymentDate: payload.invoiceDate || now,
-      paymentType: 'receive',
-      paymentTypeLabel: 'Customer Receipt',
-      direction: 'receive',
-      directionLabel: directionLabelFor('receive'),
-      customerId: payload.customerId,
-      partyName: record.customerName,
-      partyCode: record.customerCode,
-      accountId: payload.accountId,
-      accountName,
-      paymentAmount: roundMoney(payload.amountPaid),
-      paymentMethod: payload.paymentMethod || 'cash',
-      paymentMethodLabel: paymentMethodLabel(payload.paymentMethod || 'cash'),
-      paymentStatus: 'recorded',
-      paymentStatusLabel: 'Recorded',
-      referenceNumber: payload.referenceNumber || '',
-      remarks: 'Received with invoice',
-      allocations: [{
-        saleId: localId,
-        amountApplied: roundMoney(payload.amountPaid),
-        invoiceNumber: record.invoiceNumber,
-      }],
-      appliedToInvoice: record.invoiceNumber,
-      appliedToInvoices: [record.invoiceNumber],
-      provisional: true,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await db.payments.put({
-      localId: paymentId,
+    const methods = [...new Set(receiptViews.map((line) => line.paymentMethod).filter(Boolean))];
+    record.receipts = receiptViews;
+    record.accountId = receiptViews[0].accountId;
+    record.accountName = receiptViews.length === 1
+      ? receiptViews[0].accountName
+      : receiptViews.map((line) => line.accountName).filter(Boolean).join(', ');
+    record.paymentMethod = methods.length === 1 ? methods[0] : receiptViews[0].paymentMethod;
+    record.paymentMethodLabel = methods.length > 1 ? 'Split' : paymentMethodLabel(record.paymentMethod);
+    record.referenceNumber = receiptViews.length === 1
+      ? receiptViews[0].referenceNumber
+      : (record.referenceNumber || '');
+    await db.sales.put({
+      localId,
       serverId: '',
       syncStatus: 'pending',
       customerLocalId: String(payload.customerId),
-      origin: 'sale-receipt',
-      saleLocalId: localId,
-      record: payment,
-      updatedAt: now,
+      origin: 'local',
+      record,
+      payload: serverPayload,
+      updatedAt: record.updatedAt,
     });
   }
   return envelope('Sale saved on this computer', record);
@@ -5343,6 +5430,10 @@ export async function serveGet(config) {
       }
       if (idMatch[1] === 'maintenance-records') {
         return envelope('Maintenance record fetched', { ...record, form: await maintenanceFormOptionsData() });
+      }
+      if (idMatch[1] === 'sales') {
+        const receipts = record.receipts?.length ? record.receipts : await receiptsForStoredSale(table);
+        return envelope('Saved on this computer', { ...record, receipts });
       }
       return envelope('Saved on this computer', record);
     }

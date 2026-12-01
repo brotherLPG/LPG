@@ -16,21 +16,32 @@ function AddSales() {
   // Error states
   const [customerIdError, setCustomerIdError] = useState("");
   const [lineItemsError, setLineItemsError] = useState("");
-  const [accountIdError, setAccountIdError] = useState("");
-  
+  const [paymentRowErrors, setPaymentRowErrors] = useState({});
+  const paymentSeq = useRef(1);
+
+  const blankPayment = () => {
+    paymentSeq.current += 1;
+    return {
+      id: paymentSeq.current,
+      paymentMethod: "cash",
+      accountId: "",
+      amount: "",
+      referenceNumber: "",
+    };
+  };
+
   const [lineItems, setLineItems] = useState([
     { id: 1, product: "", cylinderType: "", quantity: "", unitPrice: "", discount: "", total: "" }
   ]);
-  const [amountPaid, setAmountPaid] = useState(0);
   const [customerId, setCustomerId] = useState("");
-  const [accountId, setAccountId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
     new Date().toLocaleDateString("en-CA")
   );
   const [paymentTermDays, setPaymentTermDays] = useState(0);
   const [remarks, setRemarks] = useState("");
-  const [referenceNumber, setReferenceNumber] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [payments, setPayments] = useState([
+    { id: 1, paymentMethod: "cash", accountId: "", amount: "", referenceNumber: "" },
+  ]);
 
   // const [saveAsDraft, setSaveAsDraft] = useState(false);
 
@@ -60,23 +71,28 @@ function AddSales() {
 
 
   useEffect(() => {
-    if (accountId || accounts.length === 0) return
+    if (accounts.length === 0) return;
 
-    const cashAccount = accounts.find(account => {
-      const code = String(account.accountCode || '').toUpperCase()
-      const name = String(account.accountName || '').toLowerCase()
-      const label = String(account.label || '').toLowerCase()
+    const cashAccount = accounts.find((account) => {
+      const code = String(account.accountCode || "").toUpperCase();
+      const name = String(account.accountName || "").toLowerCase();
+      const label = String(account.label || "").toLowerCase();
       return (
-        code === 'CASH' ||
-        name.includes('cash on hand') ||
-        label.includes('cash on hand')
-      )
-    })
+        code === "CASH" ||
+        name.includes("cash on hand") ||
+        label.includes("cash on hand")
+      );
+    });
 
-    if (cashAccount?._id) {
-      setAccountId(cashAccount._id)
-    }
-  }, [accounts, accountId])
+    if (!cashAccount?._id) return;
+
+    setPayments((prev) => {
+      if (prev.some((row) => row.accountId)) return prev;
+      return prev.map((row, index) => (
+        index === 0 ? { ...row, accountId: cashAccount._id } : row
+      ));
+    });
+  }, [accounts]);
 
 
   const calculateRow = (item) => {
@@ -137,7 +153,10 @@ function AddSales() {
 
   const roundMoney = (value) =>
     Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-  const outstanding = roundMoney(totals.grandTotal - (Number(amountPaid) || 0));
+  const amountPaid = roundMoney(
+    payments.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+  );
+  const outstanding = roundMoney(totals.grandTotal - amountPaid);
   const invoiceCredit = outstanding < 0 ? roundMoney(-outstanding) : 0;
   const amountStillDue = outstanding > 0 ? outstanding : 0;
 
@@ -186,15 +205,67 @@ function AddSales() {
       setLineItemsError("");
     }
 
-    if (!accountId) {
-      setAccountIdError("Payment Account is required");
-      hasError = true;
-    } else {
-      setAccountIdError("");
-    }
+    const rowErrors = {};
+    payments.forEach((row) => {
+      const amount = Number(row.amount) || 0;
+      if (amount <= 0) return;
+      const messages = [];
+      if (!row.paymentMethod) messages.push("Select a payment method");
+      if (!row.accountId) messages.push("Select a payment account");
+      if (messages.length) rowErrors[row.id] = messages.join(". ");
+    });
+    setPaymentRowErrors(rowErrors);
+    if (Object.keys(rowErrors).length > 0) hasError = true;
 
     return !hasError;
   };
+
+  const updatePayment = (id, field, value) => {
+    setPayments((prev) => prev.map((row) => (
+      row.id === id ? { ...row, [field]: value } : row
+    )));
+    setPaymentRowErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const addPaymentRow = () => {
+    setPayments((prev) => [...prev, blankPayment()]);
+  };
+
+  const removePaymentRow = (id) => {
+    setPayments((prev) => (prev.length === 1 ? prev : prev.filter((row) => row.id !== id)));
+    setPaymentRowErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const fillRemaining = () => {
+    const grand = roundMoney(totals.grandTotal);
+    setPayments((prev) => {
+      if (!prev.length) return prev;
+      const others = prev.slice(0, -1).reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+      const nextAmount = roundMoney(Math.max(0, grand - others));
+      return prev.map((row, index) => (
+        index === prev.length - 1 ? { ...row, amount: nextAmount > 0 ? String(nextAmount) : "" } : row
+      ));
+    });
+  };
+
+  const activePayments = () => payments
+    .map((row) => ({
+      accountId: row.accountId,
+      paymentMethod: (row.paymentMethod || "cash").toLowerCase(),
+      amount: roundMoney(Number(row.amount) || 0),
+      referenceNumber: row.referenceNumber || "",
+    }))
+    .filter((row) => row.amount > 0);
 
   const handleSubmit = async (isDraft = false) => {
     if (!validateForm()) {
@@ -214,10 +285,8 @@ function AddSales() {
           discountAmount: Number(item.discount) || 0,
         })),
       tradeDiscountAmount: 0,
-      amountPaid: amountPaid,
-      accountId,
-      paymentMethod: paymentMethod?.toLowerCase() || 'cash',
-      referenceNumber: referenceNumber || "",
+      amountPaid,
+      payments: activePayments(),
       remarks,
       saveAsDraft: isDraft,
     };
@@ -378,75 +447,122 @@ function AddSales() {
 
               </div>
 
-              <div>
-                <label className='block text-sm font-medium text-slate-700 dark:text-gray-300 mb-1.5'>
-                  Payment Method
-                </label>
-                <div className='relative'>
-                  <select
-                    value={paymentMethod}
-                    onChange={e => setPaymentMethod(e.target.value)}
-                    className='w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 pl-3 pr-10 py-2 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100'
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="block text-sm font-medium text-slate-700 dark:text-gray-300">
+                    Payments received
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addPaymentRow}
+                    className="flex items-center gap-1.5 rounded-lg border border-[#1E40AF] px-3 py-1.5 text-sm font-medium text-accent-blue transition"
                   >
-                    <option value=''>Select sale type</option>
-                    {saleTypesOptions.map(type => (
-                      <option key={type.value} value={type.value}>
-                        {type.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className='absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500 pointer-events-none' />
+                    <Plus className="h-4 w-4" /> Add payment
+                  </button>
                 </div>
-              </div>
-
-
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 ">
-                <div className='flex flex-col gap-2'>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-gray-300 ">
-                    Payment Account <span className="text-rose-500 dark:text-rose-400">*</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={accountId}
-                      onChange={(e) => {
-                        setAccountId(e.target.value);
-                        setAccountIdError("");
-                      }}
-                      disabled={optionsLoading}
-                      className={`w-full appearance-none rounded-md border bg-white dark:bg-gray-900 pl-3 pr-10 py-2 text-sm text-slate-700 dark:text-gray-300 outline-none focus:ring-2 ${
-                        accountIdError
-                          ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
-                          : "border-slate-200 dark:border-gray-700 focus:border-[#008951] focus:ring-emerald-100"
-                      }`}
-                    >
-                      <option value="">Select Account</option>
-                      {accounts.map((account) => (
-                        <option key={account._id} value={account._id}>
-                          {`${account.label || `${account.accountCode} - ${account.accountName}`} (Rs. ${Number(account.currentBalanceAmount || 0).toLocaleString()})`}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500 pointer-events-none" />
+                {payments.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`rounded-lg border p-3 ${
+                      paymentRowErrors[row.id]
+                        ? "border-rose-300 dark:border-rose-800"
+                        : "border-slate-200 dark:border-gray-700"
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                          Method
+                        </label>
+                        <div className="relative">
+                          <select
+                            value={row.paymentMethod}
+                            onChange={(e) => updatePayment(row.id, "paymentMethod", e.target.value)}
+                            className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
+                          >
+                            <option value="">Select method</option>
+                            {saleTypesOptions.map((type) => (
+                              <option key={type.value} value={type.value}>
+                                {type.label}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                          Account
+                        </label>
+                        <div className="relative">
+                          <select
+                            value={row.accountId}
+                            onChange={(e) => updatePayment(row.id, "accountId", e.target.value)}
+                            disabled={optionsLoading}
+                            className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-2 pl-3 pr-10 text-sm text-slate-700 dark:text-gray-300 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
+                          >
+                            <option value="">Select account</option>
+                            {accounts.map((account) => (
+                              <option key={account._id} value={account._id}>
+                                {`${account.label || `${account.accountCode} - ${account.accountName}`} (Rs. ${Number(account.currentBalanceAmount || 0).toLocaleString()})`}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                          Amount
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={row.amount}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === "" || /^\d*\.?\d{0,2}$/.test(raw)) {
+                              updatePayment(row.id, "amount", raw);
+                            }
+                          }}
+                          placeholder="0"
+                          className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
+                          Reference
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={row.referenceNumber}
+                            onChange={(e) => updatePayment(row.id, "referenceNumber", e.target.value)}
+                            placeholder="Optional"
+                            maxLength={80}
+                            className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951]"
+                          />
+                          {payments.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removePaymentRow(row.id)}
+                              aria-label="Remove payment"
+                              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-gray-700 text-rose-500 transition hover:bg-rose-50 dark:hover:bg-rose-950"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {paymentRowErrors[row.id] && (
+                      <p className="mt-2 text-xs text-rose-500 dark:text-rose-400">{paymentRowErrors[row.id]}</p>
+                    )}
                   </div>
-                  {accountIdError && (
-                    <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{accountIdError}</p>
-                  )}
-
-                </div>
-                <div className='flex flex-col gap-2'>
-                  <label className='block text-sm font-medium text-slate-700 dark:text-gray-300'>
-                    Reference Number
-                  </label>
-                  <input
-                    type='text'
-                    value={referenceNumber}
-                    onChange={e => setReferenceNumber(e.target.value)}
-                    placeholder='Enter reference number'
-                    className='w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none focus:border-[#008951]'
-                  />
-                </div>
-
+                ))}
+                <p className="text-xs text-slate-500 dark:text-gray-400">
+                  Leave the amount empty for an unpaid sale. Each amount is received into its own account.
+                </p>
               </div>
 
             </div>
@@ -637,30 +753,17 @@ function AddSales() {
                 <div className="relative w-40 shrink-0">
                   <button
                     type="button"
-                    title="Fill full amount"
-                    aria-label="Fill full amount"
+                    title="Fill the remaining amount on the last payment"
+                    aria-label="Fill the remaining amount on the last payment"
                     disabled={totals.grandTotal <= 0}
-                    onClick={() => setAmountPaid(roundMoney(totals.grandTotal))}
+                    onClick={fillRemaining}
                     className="absolute left-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-accent-blue transition hover:bg-blue-50 dark:hover:bg-blue-950 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
                   >
                     <Sparkles size={15} strokeWidth={1.75} />
                   </button>
-                  <input
-                    type="number"
-                    min="0"
-                    value={amountPaid === 0 || amountPaid === "0" ? "" : amountPaid}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === "") {
-                        setAmountPaid(0);
-                        return;
-                      }
-                      const value = Number(raw);
-                      setAmountPaid(Number.isFinite(value) ? Math.max(0, value) : 0);
-                    }}
-                    placeholder="0"
-                    className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 py-1.5 pl-8 pr-3 text-sm text-slate-900 dark:text-gray-100 outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951] text-right"
-                  />
+                  <div className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-800 py-1.5 pl-8 pr-3 text-right text-sm font-medium text-slate-900 dark:text-gray-100">
+                    {amountPaid.toFixed(2)}
+                  </div>
                 </div>
               </div>
               {selectedCustomer && totals.grandTotal > 0 && invoiceCredit <= 0 && (

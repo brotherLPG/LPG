@@ -408,6 +408,33 @@ function ViewSales() {
                   {formatCurrency(sale?.paidAmount)}
                 </span>
               </div>
+              {sale?.receipts?.length > 0 && (
+                <div className="space-y-2 rounded-xl bg-slate-50 dark:bg-gray-800 px-4 py-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gray-400">
+                    Payments received
+                  </p>
+                  {sale.receipts.map((receipt) => (
+                    <div key={receipt._id || `${receipt.accountId}-${receipt.amount}`} className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800 dark:text-gray-100">
+                          {receipt.paymentMethodLabel || receipt.paymentMethod || "Payment"}
+                        </p>
+                        <p className="truncate text-xs text-slate-500 dark:text-gray-400">
+                          {receipt.accountName || "Account"}
+                        </p>
+                        {receipt.referenceNumber && (
+                          <p className="truncate text-xs text-slate-400 dark:text-gray-500">
+                            {receipt.referenceNumber}
+                          </p>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-gray-100 tabular-nums">
+                        {formatCurrency(receipt.amount)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-sm text-slate-500 dark:text-gray-400">
                   Returned Amount
