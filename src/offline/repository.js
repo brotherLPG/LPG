@@ -11,9 +11,15 @@ import {
   filterCustomerSales,
   mergeRecords,
   paymentMethodLabel,
+  presentCustomerPayment,
+  presentCustomerSale,
   salePaymentStatusLabel,
 } from './customerHistory';
-import { assembleSupplierHistory, filterSupplierPurchases } from './supplierHistory';
+import {
+  assembleSupplierHistory,
+  filterSupplierPurchases,
+  presentSupplierPurchase,
+} from './supplierHistory';
 import {
   applyFillingSummary,
   applyReceiptSummary,
@@ -102,6 +108,37 @@ function paginate(items, params) {
       page,
       limit,
       totalPages: Math.ceil(items.length / limit) || 1,
+    },
+  };
+}
+
+// Online history endpoints already return one page. Keep that page and its totals.
+// Unsynced rows are shown with page 1; they are not used to rebuild the page list.
+function withServerHistoryPage(serverData, extras = []) {
+  const items = Array.isArray(serverData?.items) ? serverData.items : [];
+  const pagination = serverData?.pagination || {};
+  const page = Math.max(1, Number(pagination.page) || 1);
+  const limit = Math.max(1, Number(pagination.limit) || 10);
+  const serverTotal = Number(pagination.total);
+  const covered = new Set(items.map((item) => String(item?._id || '')));
+  const fresh = extras.filter((item) => {
+    const id = String(item?._id || '');
+    return item?.provisional && id && !covered.has(id);
+  });
+  const total = (Number.isFinite(serverTotal) ? serverTotal : items.length) + fresh.length;
+  const serverPages = Math.max(
+    1,
+    Number(pagination.totalPages) || Math.ceil((Number.isFinite(serverTotal) ? serverTotal : items.length) / limit) || 1,
+  );
+  return {
+    ...serverData,
+    items: page === 1 && fresh.length ? [...fresh, ...items] : items,
+    pagination: {
+      ...pagination,
+      total,
+      page,
+      limit,
+      totalPages: serverPages,
     },
   };
 }
@@ -6019,28 +6056,43 @@ export async function mergePendingIntoResponse(config, payload) {
     if (view) return { ...payload, data: view.ledger };
   }
   if (/^\/customers\/[^/]+\/sales-history$/.test(path)) {
-    const view = await buildCustomerDetail(path.split('/')[2], { sales: payload.data?.items || [] });
-    if (view) {
-      return { ...payload, data: paginate(filterCustomerSales(view.sales, paramsOf(config)), paramsOf(config)) };
-    }
+    const params = paramsOf(config);
+    const serverItems = payload.data?.items || [];
+    const view = await buildCustomerDetail(path.split('/')[2]);
+    const payments = view?.payments || [];
+    const items = serverItems.map((sale) => presentCustomerSale(sale, payments));
+    const provisional = view
+      ? filterCustomerSales((view.sales || []).filter((sale) => sale.provisional), params)
+      : [];
+    return { ...payload, data: withServerHistoryPage({ ...payload.data, items }, provisional) };
   }
   if (/^\/customers\/[^/]+\/payment-history$/.test(path)) {
-    const view = await buildCustomerDetail(path.split('/')[2], { payments: payload.data?.items || [] });
-    if (view) return { ...payload, data: paginate(view.payments, paramsOf(config)) };
+    const serverItems = payload.data?.items || [];
+    const view = await buildCustomerDetail(path.split('/')[2]);
+    const items = serverItems.map((payment) => presentCustomerPayment(payment, payment.balanceAfter));
+    const provisional = (view?.payments || []).filter((payment) => payment.provisional);
+    return { ...payload, data: withServerHistoryPage({ ...payload.data, items }, provisional) };
   }
   if (/^\/suppliers\/[^/]+\/ledger$/.test(path)) {
     const view = await buildSupplierDetail(path.split('/')[2], { ledger: payload.data });
     if (view) return { ...payload, data: view.ledger };
   }
   if (/^\/suppliers\/[^/]+\/purchase-history$/.test(path)) {
-    const view = await buildSupplierDetail(path.split('/')[2], { purchases: payload.data?.items || [] });
-    if (view) {
-      return { ...payload, data: paginate(filterSupplierPurchases(view.purchases, paramsOf(config)), paramsOf(config)) };
-    }
+    const params = paramsOf(config);
+    const serverItems = payload.data?.items || [];
+    const view = await buildSupplierDetail(path.split('/')[2]);
+    const items = serverItems.map((purchase) => presentSupplierPurchase(purchase, null));
+    const provisional = view
+      ? filterSupplierPurchases((view.purchases || []).filter((purchase) => purchase.provisional), params)
+      : [];
+    return { ...payload, data: withServerHistoryPage({ ...payload.data, items }, provisional) };
   }
   if (/^\/suppliers\/[^/]+\/payment-history$/.test(path)) {
-    const view = await buildSupplierDetail(path.split('/')[2], { payments: payload.data?.items || [] });
-    if (view) return { ...payload, data: paginate(view.payments, paramsOf(config)) };
+    const serverItems = payload.data?.items || [];
+    const view = await buildSupplierDetail(path.split('/')[2]);
+    const items = serverItems.map((payment) => presentCustomerPayment(payment, payment.balanceAfter));
+    const provisional = (view?.payments || []).filter((payment) => payment.provisional);
+    return { ...payload, data: withServerHistoryPage({ ...payload.data, items }, provisional) };
   }
   if (path === '/assets/form-options' || path === '/expenses/form-options' || path === '/maintenance-records/form-options') {
     const fresh = path === '/assets/form-options'

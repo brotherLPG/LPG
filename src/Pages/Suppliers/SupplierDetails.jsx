@@ -666,6 +666,7 @@ function SupplierDetails() {
                       : "No purchases found for this supplier."
                 }
                 totalCount={purchasesPagination.total}
+                totalPages={purchasesPagination.totalPages}
                 page={purchasesPage}
                 onPageChange={setPurchasesPage}
               />
@@ -685,6 +686,7 @@ function SupplierDetails() {
                     : "No payments found for this supplier."
               }
               totalCount={paymentsPagination.total}
+              totalPages={paymentsPagination.totalPages}
               page={paymentsPage}
               onPageChange={setPaymentsPage}
             />

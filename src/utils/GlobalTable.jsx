@@ -13,6 +13,7 @@ const GlobalTable = ({
   emptyContent = "No data available",
   // Server-side pagination props (optional)
   totalCount = undefined,
+  totalPages: totalPagesProp = undefined,
   page: pageProp = undefined,
   onPageChange = undefined,
 }) => {
@@ -27,7 +28,9 @@ const GlobalTable = ({
   const effectiveTotal =
     typeof totalCount === "number" ? totalCount : data.length;
 
-  const totalPages = Math.max(1, Math.ceil(effectiveTotal / rowsPerPage));
+  const totalPages = typeof totalPagesProp === "number" && totalPagesProp > 0
+    ? totalPagesProp
+    : Math.max(1, Math.ceil(effectiveTotal / rowsPerPage));
 
   // effectivePage: prefer controlled prop, otherwise internal state
   const effectivePage = typeof pageProp === "number" ? pageProp : internalPage;
@@ -61,7 +64,10 @@ const GlobalTable = ({
   const end =
     effectiveTotal === 0
       ? 0
-      : Math.min(startIndex + rowsPerPage, effectiveTotal);
+      : Math.min(
+          startIndex + (isServerSide ? Math.max(data.length, 0) : rowsPerPage),
+          effectiveTotal,
+        );
 
   const getVisiblePages = () => {
     if (totalPages <= 5)

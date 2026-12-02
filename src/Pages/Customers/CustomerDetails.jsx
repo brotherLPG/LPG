@@ -730,6 +730,7 @@ function CustomerDetails() {
                       : "No sales found for this customer."
                 }
                 totalCount={salesPagination.total}
+                totalPages={salesPagination.totalPages}
                 page={salesPage}
                 onPageChange={setSalesPage}
               />
@@ -750,6 +751,7 @@ function CustomerDetails() {
                     : "No payments found for this customer."
               }
               totalCount={paymentsPagination.total}
+              totalPages={paymentsPagination.totalPages}
               page={paymentsPage}
               onPageChange={setPaymentsPage}
             />
