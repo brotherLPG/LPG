@@ -16,11 +16,7 @@ function RecentPayments({ payments }) {
     payeeAccountName: payment.payeeAccountName || payment.partyName || "—",
     paymentAmount:
       payment.formattedPaymentAmount ||
-      `Rs. ${Number(payment.paymentAmount || 0).toLocaleString("en-US")}`,
-    provisional:
-      payment.provisional === true
-      || String(payment.receiptNumber || payment.paymentNumber || "").startsWith("OFF-")
-      || String(payment.paymentId || "").startsWith("local_"),
+      ` ${Number(payment.paymentAmount || 0).toLocaleString("en-US")}`,
   }));
 
   const paymentColumns = [

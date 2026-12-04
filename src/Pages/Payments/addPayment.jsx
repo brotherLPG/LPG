@@ -29,11 +29,8 @@ const formatAccountOptionLabel = (account) => {
   const base =
     account.label ||
     [account.accountCode, account.accountName].filter(Boolean).join(" – ");
-  const balance = Number(account.currentBalanceAmount || 0).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return `${base} (Rs. ${balance})`;
+  const balance = Number(account.currentBalanceAmount || 0);
+  return `${base} ( ${balance.toLocaleString()})`;
 };
 
 const partyLabel = (party) =>
@@ -212,8 +209,8 @@ function AddPayment() {
     ? automaticAllocation.amounts
     : allocationAmounts;
   const ledgerBalanceLabel =
-    partyFormOptions?.data?.ledgerBalanceLabel
-    || (formData.customerId && isPartyOptionsLoading ? "Loading..." : "Rs. 0");
+    partyFormOptions?.data?.ledgerBalanceLabel ||
+    (formData.customerId ? "Loading..." : " 0");
 
   const directionOptions = useMemo(() => {
     const fromApi = formOptions?.data?.directions || [];
@@ -478,13 +475,13 @@ function AddPayment() {
       const amount = parseAmount(activeAllocationAmounts[invoiceId]);
       if (!invoice || amount <= 0) return null;
       const label = invoice.invoiceNumber || invoice.saleNumber || invoiceId;
-      return `${label}: Rs. ${amount.toLocaleString()}`;
+      return `${label}:  ${amount.toLocaleString()}`;
     })
     .filter(Boolean)
     .join(" · ");
   const appliedAmountsLabel = allocationRemark
     ? unallocatedAmount > 0
-      ? `${allocationRemark} · Unallocated Rs. ${unallocatedAmount.toLocaleString()}`
+      ? `${allocationRemark} · Unallocated  ${unallocatedAmount.toLocaleString()}`
       : allocationRemark
     : "";
 
@@ -522,7 +519,9 @@ function AddPayment() {
               Payments
             </span>{" "}
             <span className="px-1 text-slate-400 dark:text-gray-500">/</span>{" "}
-            <span className="font-semibold text-slate-600 dark:text-gray-400">Add Payment</span>
+            <span className="font-semibold text-slate-600 dark:text-gray-400">
+              Add Payment
+            </span>
           </p>
           <h1 className=" text-2xl font-bold tracking-tight text-BLUE-dark mt-2">
             Record Payment Voucher
@@ -563,6 +562,7 @@ function AddPayment() {
                     </label>
                     <input
                       type="date"
+                      autoFocus
                       value={formData.paymentDate}
                       onChange={(event) =>
                         handleInputChange("paymentDate", event.target.value)
@@ -596,10 +596,10 @@ function AddPayment() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
-                      {isCustomerParty
-                        ? "Select Customer"
-                        : "Select Supplier"}{" "}
-                      <span className="text-rose-500 dark:text-rose-400">*</span>
+                      {isCustomerParty ? "Select Customer" : "Select Supplier"}{" "}
+                      <span className="text-rose-500 dark:text-rose-400">
+                        *
+                      </span>
                     </label>
                     <SearchableCustomerSelect
                       customers={partyOptions}
@@ -622,7 +622,9 @@ function AddPayment() {
                       }
                     />
                     {customerIdError && (
-                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{customerIdError}</p>
+                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">
+                        {customerIdError}
+                      </p>
                     )}
                   </div>
 
@@ -647,22 +649,140 @@ function AddPayment() {
                   Financial Execution Details
                 </h2>
               </div>
-              <div className="p-5 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <label className="block text-sm font-semibold text-BLUE-dark">
-                    {isRefund
-                      ? "Refunds paid"
-                      : isCustomerReceipt
-                        ? "Payments received"
-                        : "Payments made"}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={addPaymentRow}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#1E40AF] px-3 py-1.5 text-sm font-medium text-accent-blue transition"
-                  >
-                    <Plus className="h-4 w-4" /> Add payment
-                  </button>
+              <div className="p-5 space-y-5">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
+                      {isRefund
+                        ? "Refund Amount Paid "
+                        : isCustomerReceipt
+                          ? "Payment Amount Received "
+                          : "Payment Amount Paid "}{" "}
+                      <span className="text-rose-500 dark:text-rose-400">
+                        *
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        title="Fill remaining amount"
+                        aria-label="Fill remaining amount"
+                        disabled={totalAllocatableAmount <= 0}
+                        onClick={() => {
+                          setPaymentAmount(String(totalAllocatableAmount));
+                          clearError(setPaymentAmountError);
+                        }}
+                        className="absolute left-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-accent-blue transition hover:bg-blue-50 dark:hover:bg-blue-950 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+                      >
+                        <Sparkles size={15} strokeWidth={1.75} />
+                      </button>
+                      <input
+                        ref={paymentAmountRef}
+                        type="text"
+                        value={paymentAmount}
+                        onChange={(e) => {
+                          setPaymentAmount(e.target.value);
+                          clearError(setPaymentAmountError);
+                        }}
+                        placeholder="50,000"
+                        className={`w-full rounded-md border bg-white dark:bg-gray-900 py-2 pl-10 pr-3 text-sm text-slate-900 dark:text-gray-100 outline-none focus:ring-2 ${
+                          paymentAmountError
+                            ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
+                            : "border-slate-200 dark:border-gray-700 focus:border-[#008951] focus:ring-emerald-100"
+                        }`}
+                      />
+                    </div>
+                    {paymentAmountError && (
+                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">
+                        {paymentAmountError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
+                      Payment Method{" "}
+                      <span className="text-rose-500 dark:text-rose-400">
+                        *
+                      </span>
+                    </label>
+                    <SearchableCustomerSelect
+                      customers={paymentMethodOptions}
+                      value={formData.paymentMethod}
+                      onChange={(method) => {
+                        handleInputChange("paymentMethod", method?._id || "");
+                        clearError(setPaymentMethodError);
+                      }}
+                      disabled={optionsLoading}
+                      error={Boolean(paymentMethodError)}
+                      placeholder="Select payment method"
+                      getLabel={(method) => method.label}
+                      getSearchText={(method) =>
+                        String(method.label || "").toLowerCase()
+                      }
+                      emptyText="No payment method found"
+                    />
+                    {paymentMethodError && (
+                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">
+                        {paymentMethodError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
+                      {isRefund
+                        ? "Pay From Cash / Bank Account"
+                        : "Target Plant Account"}{" "}
+                      <span className="text-rose-500 dark:text-rose-400">
+                        *
+                      </span>
+                    </label>
+                    <SearchableCustomerSelect
+                      customers={accountOptions}
+                      value={formData.accountId}
+                      onChange={(account) => {
+                        handleInputChange("accountId", account?._id || "");
+                        clearError(setAccountIdError);
+                      }}
+                      disabled={optionsLoading}
+                      error={Boolean(accountIdError)}
+                      placeholder="Select account"
+                      getLabel={(account) => formatAccountOptionLabel(account)}
+                      getSearchText={(account) =>
+                        [
+                          account.accountName,
+                          account.accountCode,
+                          account.label,
+                          account.currentBalanceAmount,
+                        ]
+                          .filter((v) => v != null && v !== "")
+                          .join(" ")
+                          .toLowerCase()
+                      }
+                      emptyText="No account found"
+                    />
+                    {accountIdError && (
+                      <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">
+                        {accountIdError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-BLUE-dark mb-1.5">
+                      Transaction / Cheque Reference No
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.referenceNumber}
+                      onChange={(event) =>
+                        handleInputChange("referenceNumber", event.target.value)
+                      }
+                      placeholder="e.g. TRF-88421"
+                      className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
+                    />
+                  </div>
                 </div>
                 {paymentRows.map((row, index) => (
                   <div
@@ -798,7 +918,9 @@ function AddPayment() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <h2 className="text-[16px] font-bold text-BLUE-dark">
-                    {isRefund ? "Refund Due Allocation" : "Invoice Auto-Allocation"}
+                    {isRefund
+                      ? "Refund Due Allocation"
+                      : "Invoice Auto-Allocation"}
                   </h2>
                   <p className="mt-1 text-sm text-tertiary">
                     {isAutomatic
@@ -862,20 +984,23 @@ function AddPayment() {
                         Date
                       </th>
                       <th className="px-4 py-3 text-right font-semibold text-slate-700 dark:text-gray-300">
-                        Total (Rs.)
+                        Total 
                       </th>
                       <th className="px-4 py-3 text-right font-semibold text-slate-700 dark:text-gray-300">
-                        {isRefund ? "Refund Due (Rs.)" : "Outstanding (Rs.)"}
+                        {isRefund ? "Refund Due " : "Outstanding "}
                       </th>
                       <th className="px-4 py-3 text-right font-semibold text-slate-700 dark:text-gray-300">
-                        {isRefund ? "Amount to refund (Rs.)" : "Amount to apply (Rs.)"}
+                        {isRefund
+                          ? "Amount to refund "
+                          : "Amount to apply "}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {invoices.map((invoice) => {
                       const invoiceId = getInvoiceId(invoice);
-                      const isSelected = activeSelectedInvoices.includes(invoiceId);
+                      const isSelected =
+                        activeSelectedInvoices.includes(invoiceId);
 
                       return (
                         <tr

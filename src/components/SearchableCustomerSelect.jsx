@@ -57,6 +57,7 @@ function SearchableCustomerSelect({
   getSearchText = customerSearchText,
   emptyText = "No customer found",
   triggerRef,
+  onSelected,
   wrapLabel = false,
 }) {
   const [open, setOpen] = useState(false);
@@ -130,6 +131,7 @@ function SearchableCustomerSelect({
 
   const choose = (customer) => {
     onChange(customer || null);
+    onSelected?.(customer || null);
     setOpen(false);
   };
 

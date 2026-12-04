@@ -1,4 +1,4 @@
-import { CirclePlus, Eye, Edit3, ChevronDown, Printer } from "lucide-react";
+import { CirclePlus, Eye, Edit3, ChevronDown, Printer, Truck, Weight, Banknote, Clock3 } from "lucide-react";
 import { useMemo, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Tooltip } from "@heroui/react";
@@ -153,8 +153,8 @@ const handlePrintReceipt = (receipt) => {
         <thead>
           <tr>
             <th>Quantity (KG)</th>
-            <th>Rate/KG (Rs.)</th>
-            <th>Total Cost (Rs.)</th>
+            <th>Rate/KG </th>
+            <th>Total Cost</th>
           </tr>
         </thead>
 
@@ -166,7 +166,7 @@ const handlePrintReceipt = (receipt) => {
           </tr>
           <tr class="total-row">
             <td colspan="2" style="text-align: right;">Grand Total</td>
-            <td>Rs. ${receipt.totalCost.toLocaleString()}</td>
+            <td> ${receipt.totalCost.toLocaleString()}</td>
           </tr>
         </tbody>
       </table>
@@ -188,8 +188,8 @@ const handlePrintReceipt = (receipt) => {
       { key: 'date', label: 'Date Received' },
       { key: 'truckReg', label: 'Truck Reg #' },
       { key: 'quantity', label: 'Quantity (KG)' },
-      { key: 'rate', label: 'Rate/KG (Rs.)' },
-      { key: 'totalCost', label: 'Total Cost (Rs.)' },
+      { key: 'rate', label: 'Rate/KG ' },
+      { key: 'totalCost', label: 'Total Cost ' },
       { key: 'status', label: 'Status' },
     ];
 
@@ -197,7 +197,7 @@ const handlePrintReceipt = (receipt) => {
       ...receipt,
       quantity: receipt.quantity.toLocaleString(),
       rate: receipt.rate.toLocaleString(),
-      totalCost: `Rs. ${receipt.totalCost.toLocaleString()}`,
+      totalCost: ` ${receipt.totalCost.toLocaleString()}`,
     }));
 
     printTable({
@@ -268,17 +268,17 @@ const handlePrintReceipt = (receipt) => {
     },
     {
       key: "rate",
-      label: "Rate/KG (Rs.)",
+      label: "Rate/KG ",
       className: "bg-slate-50/80 dark:bg-gray-800/80 px-4 py-4 text-[13px] font-bold text-slate-700 dark:text-gray-300",
       cellClassName: "px-4 py-4 text-slate-600 dark:text-gray-400 text-[13px] font-medium",
     },
     {
       key: "totalCost",
-      label: "Total Cost (Rs.)",
+      label: "Total Cost ",
       className: "bg-slate-50/80 dark:bg-gray-800/80 px-4 py-4 text-[13px] font-bold text-slate-700 dark:text-gray-300",
       cellClassName: "px-4 py-4",
       renderCell: (item) => (
-        <span className="text-slate-900 dark:text-gray-100 font-bold text-[13px]">Rs. {item.totalCost.toLocaleString()}</span>
+        <span className="text-slate-900 dark:text-gray-100 font-bold text-[13px]">{item.totalCost.toLocaleString()}</span>
       ),
     },
     {
@@ -406,70 +406,78 @@ const handlePrintReceipt = (receipt) => {
 
         {/* Summary Cards */}
         <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-linear-to-br from-blue-50 to-blue-100 dark:from-blue-950/60 dark:to-blue-900/40 p-5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="rounded-lg bg-blue-200/70 dark:bg-blue-800/60 p-2">
+                <Truck className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-600 dark:text-gray-400">
                   This Month Receipts
                 </p>
-                <p className="mt-2 text-2xl font-extrabold text-6th-color">
+                <p className="mt-1 text-2xl font-extrabold text-blue-700 dark:text-blue-300">
                   {summaryStats.thisMonthReceipts} Shipments
                 </p>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-tertiary my-auto">
-                  <span className="h-2 w-2 rounded-full bg-[#2563EB]"></span>
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">
                   Total deliveries received
-                </div>
+                </p>
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-linear-to-br from-emerald-50 to-emerald-100 dark:from-emerald-950/60 dark:to-emerald-900/40 p-5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="rounded-lg bg-emerald-200/70 dark:bg-emerald-800/60 p-2">
+                <Weight className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-600 dark:text-gray-400">
                   Total Quantity Received
                 </p>
-                <p className="mt-2 text-2xl font-extrabold text-5th-color">
+                <p className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-300">
                   {summaryStats.totalQuantity.toLocaleString()} KG
                 </p>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-tertiary my-auto">
-                  <span className="h-2 w-2 rounded-full bg-[#10B981]"></span>
-                  {new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} volume
-                </div>
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">
+                  May 2025 volume
+                </p>
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-linear-to-br from-slate-50 to-slate-100 dark:from-gray-800 dark:to-gray-900 p-5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="rounded-lg bg-slate-200/70 dark:bg-gray-700 p-2">
+                <Banknote className="h-5 w-5 text-slate-700 dark:text-gray-300" />
+              </div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-600 dark:text-gray-400">
                   Total Purchase Cost
                 </p>
-                <p className="mt-2 text-2xl font-extrabold text-slate-900 dark:text-gray-100">
-                  Rs. {summaryStats.totalCost.toLocaleString()}
+                <p className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-gray-100">
+                   {summaryStats.totalCost.toLocaleString()}
                 </p>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-tertiary my-auto">
-                  <span className="h-2 w-2 rounded-full bg-[#4B5563]"></span>
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">
                   Monthly spend
-                </div>
+                </p>
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-linear-to-br from-amber-50 to-amber-100 dark:from-amber-950/60 dark:to-amber-900/40 p-5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="rounded-lg bg-amber-200/70 dark:bg-amber-800/60 p-2">
+                <Clock3 className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-600 dark:text-gray-400">
                   Pending Receipts
                 </p>
-                <p className="mt-2 text-2xl font-extrabold text-orange">
+                <p className="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">
                   {summaryStats.pendingReceipts}
                 </p>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-tertiary my-auto">
-                  <span className="h-2 w-2 rounded-full bg-amber-500"></span>
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">
                   Awaiting confirmation
-                </div>
+                </p>
               </div>
             </div>
           </div>

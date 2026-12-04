@@ -15,11 +15,7 @@ function RecentSales({ sales }) {
     customerName: sale.customerName || "—",
     totalAmount:
       sale.formattedTotalAmount ||
-      `Rs. ${Number(sale.totalAmount || 0).toLocaleString("en-US")}`,
-    provisional:
-      sale.provisional === true
-      || String(sale.invoiceNumber || "").startsWith("OFF-")
-      || String(sale.saleId || "").startsWith("local_"),
+      ` ${Number(sale.totalAmount || 0).toLocaleString("en-US")}`,
   }));
 
   const salesColumns = [
