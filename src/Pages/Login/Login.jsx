@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertCircle, LoaderCircle, Sun, Moon } from "lucide-react";
 import logo from "../../assets/Images/logo.jpeg";
 import loginpimage from "../../assets/Images/loginpage.jpg";
@@ -6,6 +6,8 @@ import { useNavigate } from "react-router-dom";
 import { useToast } from "../../utils/GlobalToast";
 import { useLogin } from "../../queries/auth/auth.queries";
 import { useTheme } from "../../contexts/ThemeContext";
+import { hasOfflineProfile, saveOfflineVerifier, unlockOffline } from "../../offline/session";
+import { afterOnlineLogin } from "../../offline/httpOffline";
 
 function Login() {
   const navigate = useNavigate();
