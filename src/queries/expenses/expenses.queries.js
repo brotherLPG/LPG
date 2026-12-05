@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -17,6 +18,7 @@ export const useExpenses = (params) => {
   return useQuery({
     queryKey: queryKeys.expenses.list(params),
     queryFn: () => getExpenses(params),
+    placeholderData: keepPreviousData,
   });
 };
 

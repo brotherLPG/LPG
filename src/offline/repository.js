@@ -3424,13 +3424,36 @@ function assetListSummary(records) {
   return { totalAssetValue: purchase, totalDepreciation: roundMoney(purchase - book), netBookValue: book };
 }
 
+function expenseDateInRange(value, params) {
+  const startRaw = params.startDate || params.fromDate || params.dateFrom;
+  const endRaw = params.endDate || params.toDate || params.dateTo;
+  const current = new Date(value || 0);
+  if (startRaw) {
+    const start = new Date(startRaw);
+    if (!Number.isNaN(start.getTime()) && current < start) return false;
+  }
+  if (endRaw) {
+    const end = new Date(endRaw);
+    if (!Number.isNaN(end.getTime())) {
+      if (end.getHours() === 0 && end.getMinutes() === 0 && end.getSeconds() === 0 && end.getMilliseconds() === 0) {
+        end.setHours(23, 59, 59, 999);
+      }
+      if (current > end) return false;
+    }
+  }
+  return true;
+}
+
 function filterExpenses(rows, params) {
   const search = String(params.search || '').trim().toLowerCase();
   const status = params.expenseStatus || params.status || '';
+  const method = params.paymentMethod || '';
   return rows.filter((row) => {
     const record = rowRecord(row);
     if (params.expenseCategoryId && !sameParty(record.expenseCategoryId, params.expenseCategoryId)) return false;
     if (status && record.expenseStatus !== status) return false;
+    if (method && record.paymentMethod !== method) return false;
+    if (!expenseDateInRange(record.expenseDate, params)) return false;
     if (!search) return true;
     return [record.expenseNumber, record.expenseDescription, record.vendorPayeeName, record.referenceNumber, record.remarks, record.categoryName]
       .join(' ').toLowerCase().includes(search);
@@ -3438,22 +3461,84 @@ function filterExpenses(rows, params) {
 }
 
 function expenseListSummary(records) {
-  const start = new Date();
-  start.setDate(1);
-  start.setHours(0, 0, 0, 0);
-  const month = records.filter((item) => new Date(item.expenseDate || 0) >= start);
   const cards = new Map();
-  for (const item of month) {
+  let totalAmount = 0;
+  let paidAmount = 0;
+  let paidCount = 0;
+  let pendingAmount = 0;
+  let pendingCount = 0;
+  for (const item of records) {
+    const amount = Number(item.expenseAmount) || 0;
+    totalAmount += amount;
+    if (item.expenseStatus === 'pending') {
+      pendingAmount += amount;
+      pendingCount += 1;
+    } else if (item.expenseStatus === 'paid') {
+      paidAmount += amount;
+      paidCount += 1;
+    }
     const key = String(item.expenseCategoryId || item.categoryName || 'other');
     const card = cards.get(key) || { expenseCategoryId: item.expenseCategoryId, categoryName: item.categoryName || 'Other', categoryCode: item.categoryCode || '', amount: 0, count: 0 };
-    card.amount = roundMoney(card.amount + (Number(item.expenseAmount) || 0));
+    card.amount = roundMoney(card.amount + amount);
     card.count += 1;
     cards.set(key, card);
   }
+  const roundedTotal = roundMoney(totalAmount);
   return {
-    thisMonthTotalAmount: roundMoney(month.reduce((sum, item) => sum + (Number(item.expenseAmount) || 0), 0)),
-    thisMonthCount: month.length,
+    totalAmount: roundedTotal,
+    totalCount: records.length,
+    paidAmount: roundMoney(paidAmount),
+    paidCount,
+    pendingAmount: roundMoney(pendingAmount),
+    pendingCount,
+    thisMonthTotalAmount: roundedTotal,
+    thisMonthCount: records.length,
     categoryCards: [...cards.values()].sort((left, right) => right.amount - left.amount),
+  };
+}
+
+function buildExpenseMonthTrend(records) {
+  const now = new Date();
+  const specs = [
+    { key: 'third', monthsAgo: 2 },
+    { key: 'previous', monthsAgo: 1 },
+    { key: 'current', monthsAgo: 0 },
+  ];
+  const windows = specs.map((spec) => {
+    const start = new Date(now.getFullYear(), now.getMonth() - spec.monthsAgo, 1);
+    start.setHours(0, 0, 0, 0);
+    const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+    return {
+      ...spec,
+      start,
+      limit: spec.monthsAgo === 0 ? now.getDate() : daysInMonth,
+      label: start.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }),
+    };
+  });
+  const rangeStart = windows[0].start.getTime();
+  const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+  const buckets = new Map();
+  for (const item of records) {
+    const date = new Date(item.expenseDate || 0);
+    const time = date.getTime();
+    if (Number.isNaN(time) || time < rangeStart || time >= rangeEnd) continue;
+    const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    buckets.set(key, (buckets.get(key) || 0) + (Number(item.expenseAmount) || 0));
+  }
+  return {
+    series: windows.map((window) => {
+      const points = [];
+      for (let day = 1; day <= window.limit; day += 1) {
+        const key = `${window.start.getFullYear()}-${window.start.getMonth()}-${day}`;
+        points.push({ day, amount: roundMoney(buckets.get(key) || 0) });
+      }
+      return {
+        key: window.key,
+        label: window.label,
+        total: roundMoney(points.reduce((sum, point) => sum + point.amount, 0)),
+        points,
+      };
+    }),
   };
 }
 
@@ -5803,16 +5888,28 @@ export async function serveGet(config) {
   }
   if (path === '/expenses') {
     const people = await knownEmployees();
+    const source = unionWithCache(await allExpenses(), await cachedListItems('/expenses'));
     const listedExpenses = sortOfflineFirst(
-      filterExpenses(unionWithCache(await allExpenses(), await cachedListItems('/expenses')), params).map(rowRecord),
+      filterExpenses(source, params).map(rowRecord),
       'expenseNumber',
     );
+    const trendRecords = filterExpenses(source, {
+      expenseCategoryId: params.expenseCategoryId,
+      paymentMethod: params.paymentMethod,
+      expenseStatus: params.expenseStatus,
+      status: params.status,
+    }).map(rowRecord);
     const records = [];
     for (const record of listedExpenses) records.push(await withStaffNames(record, people));
     return envelope('Expenses fetched', {
       ...paginate(records, params),
-      summary: expenseListSummary(records),
-      meta: { statuses: EXPENSE_STATUSES, categories: await expenseCategoryChoices() },
+      summary: expenseListSummary(listedExpenses),
+      trend: buildExpenseMonthTrend(trendRecords),
+      meta: {
+        statuses: EXPENSE_STATUSES,
+        paymentMethods: PAYMENT_METHOD_OPTIONS,
+        categories: await expenseCategoryChoices(),
+      },
     });
   }
   if (path === '/maintenance-records') {

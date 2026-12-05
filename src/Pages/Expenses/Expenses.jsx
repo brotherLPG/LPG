@@ -1,7 +1,8 @@
-import { Plus, Eye, Edit3, Trash2, ChevronDown } from "lucide-react";
+import { Plus, Eye, Edit3, Trash2, ChevronDown, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Tooltip } from "@heroui/react";
+import ExpenseMonthTrend from "../../components/Expenses/ExpenseMonthTrend";
 import GlobalTable from "../../utils/GlobalTable";
 import DeleteConfirmationModal from "../../components/DeleteConfirmationModal";
 import {
@@ -11,21 +12,75 @@ import {
 import { useToast } from "../../utils/GlobalToast";
 import { usePermissions } from "../../contexts/PermissionContext";
 
+function isoDate(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function rangeForPreset(preset) {
+  const now = new Date();
+  const end = isoDate(now);
+  if (preset === "today") return { start: end, end };
+  if (preset === "week") {
+    const start = new Date(now);
+    const weekday = start.getDay();
+    const mondayOffset = weekday === 0 ? 6 : weekday - 1;
+    start.setDate(start.getDate() - mondayOffset);
+    return { start: isoDate(start), end };
+  }
+  if (preset === "month") {
+    return { start: isoDate(new Date(now.getFullYear(), now.getMonth(), 1)), end };
+  }
+  if (preset === "year") {
+    return { start: isoDate(new Date(now.getFullYear(), 0, 1)), end };
+  }
+  return { start: "", end: "" };
+}
+
+const DATE_PRESETS = [
+  { id: "today", label: "Today" },
+  { id: "week", label: "This Week" },
+  { id: "month", label: "This Month" },
+  { id: "year", label: "This Year" },
+];
+
+function formatDisplayDate(value) {
+  if (!value) return "";
+  const [year, month, day] = value.split("-");
+  if (!year || !month || !day) return value;
+  return `${day}/${month}/${year}`;
+}
+
 function Expenses() {
   const navigate = useNavigate();
   const toast = useToast();
   const { can } = usePermissions();
 
+  const initialRange = rangeForPreset("month");
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [methodFilter, setMethodFilter] = useState("All");
+  const [startDate, setStartDate] = useState(initialRange.start);
+  const [endDate, setEndDate] = useState(initialRange.end);
   const [currentPage, setCurrentPage] = useState(1);
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, item: null });
+
+  const dateRangeInvalid = Boolean(startDate && endDate && startDate > endDate);
+  const activePreset = DATE_PRESETS.find((preset) => {
+    const range = rangeForPreset(preset.id);
+    return range.start === startDate && range.end === endDate;
+  })?.id || "";
 
   const { data: expensesResponse, isLoading, error } = useExpenses({
     search: query || undefined,
     expenseCategoryId: categoryFilter === "All" ? undefined : categoryFilter,
     expenseStatus: statusFilter === "All" ? undefined : statusFilter,
+    paymentMethod: methodFilter === "All" ? undefined : methodFilter,
+    startDate: !dateRangeInvalid && startDate ? startDate : undefined,
+    endDate: !dateRangeInvalid && endDate ? endDate : undefined,
     page: currentPage,
     limit: 10,
   });
@@ -35,10 +90,47 @@ function Expenses() {
   const expenses = expensesResponse?.data?.items || [];
   const pagination = expensesResponse?.data?.pagination || { total: 0, page: 1, limit: 10, totalPages: 1 };
   const summary = expensesResponse?.data?.summary || {};
+  const trend = expensesResponse?.data?.trend;
   const meta = expensesResponse?.data?.meta || {};
 
   const categories = meta.categories || [];
   const statuses = meta.statuses || [];
+  const paymentMethods = meta.paymentMethods || [];
+  const totalAmount = summary.totalAmount ?? summary.thisMonthTotalAmount ?? 0;
+  const paidAmount = summary.paidAmount ?? 0;
+  const pendingAmount = summary.pendingAmount ?? 0;
+  const paidCount = summary.paidCount ?? 0;
+  const pendingCount = summary.pendingCount ?? 0;
+  const recordCount = summary.totalCount ?? summary.thisMonthCount ?? 0;
+  const periodDetail = dateRangeInvalid
+    ? "End date is before the start date"
+    : startDate || endDate
+      ? `${formatDisplayDate(startDate) || "Any start"} – ${formatDisplayDate(endDate) || "Any end"}`
+      : "All recorded expenses";
+  const hasFilters = Boolean(
+    query || categoryFilter !== "All" || statusFilter !== "All" || methodFilter !== "All" || startDate || endDate
+  );
+
+  const applyPreset = (preset) => {
+    const range = rangeForPreset(preset);
+    setStartDate(range.start);
+    setEndDate(range.end);
+    setCurrentPage(1);
+  };
+
+  const clearFilters = () => {
+    setQuery("");
+    setCategoryFilter("All");
+    setStatusFilter("All");
+    setMethodFilter("All");
+    setStartDate("");
+    setEndDate("");
+    setCurrentPage(1);
+  };
+
+  const formatMoney = (amount) => `Rs. ${Number(amount || 0).toLocaleString()}`;
+  const selectClass = "w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 pl-3 pr-10 py-2.5 text-sm font-medium text-slate-600 dark:text-gray-400 outline-none focus:border-[#008951]";
+  const fieldClass = "w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2.5 text-sm font-medium text-slate-600 dark:text-gray-400 outline-none focus:border-[#008951] focus:ring-1 focus:ring-[#008951]";
 
   const filteredExpenses = useMemo(() => expenses.map((expense) => ({
     ...expense,
@@ -253,141 +345,147 @@ function Expenses() {
           )}
         </div>
 
-        {/* Summary Cards */}
-        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-            <div>
-              <p className="text-sm font-semibold text-tertiary">
-                This Month Total
-              </p>
-              <p className="mt-2 text-2xl font-extrabold text-accent-blue">
-                Rs. {(summary.thisMonthTotalAmount || 0).toLocaleString()}
-              </p>
-              <p className="mt-1 text-xs text-tertiary">
-                {summary.thisMonthCount || 0} expenses
-              </p>
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: "Period Total", value: formatMoney(totalAmount), detail: periodDetail, valueClass: "text-blue-600 dark:text-blue-400" },
+            { label: "Paid", value: formatMoney(paidAmount), detail: `${paidCount} paid expenses`, valueClass: "text-[#008951] dark:text-emerald-400" },
+            { label: "Pending", value: formatMoney(pendingAmount), detail: `${pendingCount} awaiting payment`, valueClass: "text-amber-600 dark:text-amber-400" },
+            { label: "Records", value: recordCount.toLocaleString(), detail: "In the selected period", valueClass: "text-slate-900 dark:text-gray-100" },
+          ].map((card) => (
+            <div key={card.label} className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-5 py-4 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gray-400">{card.label}</p>
+              <p className={`mt-2 text-2xl font-bold tracking-tight ${card.valueClass}`}>{card.value}</p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-gray-400">{card.detail}</p>
             </div>
-          </div>
-
-          {(summary.categoryCards || []).slice(0, 3).map((card, idx) => {
-            const colors = ["text-orange", "text-error", "text-slate-900 dark:text-gray-100"];
-            return (
-              <div
-                key={idx}
-                className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-tertiary">
-                    {card.categoryName}
-                  </p>
-                  <p
-                    className={`mt-2 text-2xl font-extrabold ${colors[idx] || "text-slate-900 dark:text-gray-100"}`}
-                  >
-                    Rs. {(card.amount || 0).toLocaleString()}
-                  </p>
-                  <p className="mt-1 text-xs text-tertiary">
-                    {card.count || 0} expenses
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Fallback cards if no categoryCards from API */}
-          {(summary.categoryCards || []).map((category) => (
-            <>
-              <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-                <div>
-                  <p className="text-sm font-semibold text-tertiary">
-                    Total Records
-                  </p>
-                  <p className="mt-2 text-2xl font-extrabold text-orange">
-                    {pagination.total || 0}
-                  </p>
-                  <p className="mt-1 text-xs text-tertiary">
-                    All time expenses
-                  </p>
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-                <div>
-                  <p className="text-sm font-semibold text-tertiary">Paid</p>
-                  <p className="mt-2 text-2xl font-extrabold text-[#008951] dark:text-emerald-400">
-                    {expenses.filter((e) => e.expenseStatus === "paid").length}
-                  </p>
-                  <p className="mt-1 text-xs text-tertiary">Paid expenses</p>
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
-                <div>
-                  <p className="text-sm font-semibold text-tertiary">Pending</p>
-                  <p className="mt-2 text-2xl font-extrabold text-amber-500 dark:text-amber-400">
-                    {
-                      expenses.filter((e) => e.expenseStatus === "pending")
-                        .length
-                    }
-                  </p>
-                  <p className="mt-1 text-xs text-tertiary">Pending expenses</p>
-                </div>
-              </div>
-            </>
           ))}
         </div>
 
-        {/* Filters */}
+        <ExpenseMonthTrend trend={trend} isLoading={isLoading} />
+
         <div className="mb-6 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
-            <label className="relative flex-1">
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-slate-300 dark:border-gray-600"></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {DATE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset.id)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                    activePreset === preset.id
+                      ? "bg-[#008951] text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={clearFilters}
+              disabled={!hasFilters}
+              className="inline-flex w-fit items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-gray-700 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-gray-300 transition hover:bg-slate-50 dark:hover:bg-gray-800 disabled:cursor-not-allowed disabled:text-slate-300 dark:disabled:text-gray-600"
+            >
+              <X className="h-3.5 w-3.5" /> Clear filters
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <label className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
               <input
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setCurrentPage(1);
                 }}
-                className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-800/50 py-2.5 pl-8 pr-3 text-sm text-slate-700 dark:text-gray-300 outline-none transition placeholder:text-slate-500 dark:placeholder:text-gray-400 focus:border-[#008951] focus:ring-1 focus:ring-[#008951]"
-                placeholder="Search by expense number or description..."
+                className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-800/50 py-2.5 pl-9 pr-3 text-sm text-slate-700 dark:text-gray-300 outline-none transition placeholder:text-slate-400 dark:placeholder:text-gray-500 focus:border-[#008951] focus:ring-1 focus:ring-[#008951]"
+                placeholder="Search number, description, or payee..."
               />
             </label>
-            <div className="flex flex-col sm:flex-row gap-4">
-              <div className="relative">
-                <select
-                  value={categoryFilter}
-                  onChange={(event) => {
-                    setCategoryFilter(event.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 pl-3 pr-10 py-2.5 text-sm font-medium text-slate-600 dark:text-gray-400 outline-none focus:border-[#008951] sm:w-48 lg:w-56"
-                >
-                  <option value="All">Category: All</option>
-                  {categories.map((cat) => (
-                    <option key={cat._id} value={cat._id}>
-                      {cat.categoryName}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600 dark:text-gray-400 pointer-events-none" />
-              </div>
-              <div className="relative">
-                <select
-                  value={statusFilter}
-                  onChange={(event) => {
-                    setStatusFilter(event.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="w-full appearance-none rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 pl-3 pr-10 py-2.5 text-sm font-medium text-slate-600 dark:text-gray-400 outline-none focus:border-[#008951] sm:w-40 lg:w-44"
-                >
-                  <option value="All">Status: All</option>
-                  {statuses.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600 dark:text-gray-400 pointer-events-none" />
-              </div>
+            <div className="relative">
+              <select
+                value={categoryFilter}
+                onChange={(event) => {
+                  setCategoryFilter(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className={selectClass}
+                aria-label="Category"
+              >
+                <option value="All">Category: All</option>
+                {categories.map((cat) => (
+                  <option key={cat._id} value={cat._id}>{cat.categoryName}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            </div>
+            <div className="relative">
+              <select
+                value={statusFilter}
+                onChange={(event) => {
+                  setStatusFilter(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className={selectClass}
+                aria-label="Status"
+              >
+                <option value="All">Status: All</option>
+                {statuses.map((status) => (
+                  <option key={status.value} value={status.value}>{status.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            </div>
+            <div className="relative">
+              <select
+                value={methodFilter}
+                onChange={(event) => {
+                  setMethodFilter(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className={selectClass}
+                aria-label="Payment method"
+              >
+                <option value="All">Method: All</option>
+                {paymentMethods.map((method) => (
+                  <option key={method.value} value={method.value}>{method.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             </div>
           </div>
+          <div className="mt-3 grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-gray-500">From</span>
+              <input
+                type="date"
+                value={startDate}
+                max={endDate || undefined}
+                onChange={(event) => {
+                  setStartDate(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className={fieldClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-gray-500">To</span>
+              <input
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(event) => {
+                  setEndDate(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className={fieldClass}
+              />
+            </label>
+          </div>
+          {dateRangeInvalid && (
+            <p className="mt-3 text-xs font-medium text-red-500">End date must be on or after the start date.</p>
+          )}
         </div>
 
         {/* Table */}

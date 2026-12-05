@@ -24,6 +24,73 @@ const PENDING_TIMEOUT_MS = 45 * 1000;
 // Polling interval between 202 pending checks
 const PENDING_CHECK_INTERVAL_MS = 2500;
 
+// Conversation sessions persistence (localStorage, scoped per user)
+const MAX_SESSIONS = 30;
+const MAX_SESSION_MESSAGES = 100;
+
+function sessionsStorageKey(userId) {
+  return `erpGuideSessions:${userId || 'anonymous'}`;
+}
+
+function legacyHistoryStorageKey(userId) {
+  return `erpGuideHistory:${userId || 'anonymous'}`;
+}
+
+/**
+ * Loads persisted sessions; migrates legacy flat Q&A history into single-message sessions.
+ */
+function loadStoredSessions(storageKey, legacyKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+
+    const legacyRaw = localStorage.getItem(legacyKey);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      if (Array.isArray(legacy) && legacy.length > 0) {
+        const migrated = legacy.map((item) => ({
+          id: item.id || generateUUID(),
+          title: (item.question || 'Chat').slice(0, 60),
+          createdAt: item.timestamp || Date.now(),
+          updatedAt: item.timestamp || Date.now(),
+          messages: [
+            {
+              id: item.id || generateUUID(),
+              question: item.question,
+              answer: item.answer,
+              status: 'success',
+              errorType: null,
+              errorMessage: null,
+              allowRetry: false,
+              timestamp: item.timestamp || Date.now(),
+            },
+          ],
+        }));
+        localStorage.setItem(storageKey, JSON.stringify(migrated));
+        localStorage.removeItem(legacyKey);
+        return migrated;
+      }
+    }
+  } catch {
+    // Storage unavailable or corrupted — start fresh
+  }
+  return [];
+}
+
+/**
+ * Persists sessions to localStorage.
+ */
+function saveStoredSessions(storageKey, sessions) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(sessions));
+  } catch {
+    // Storage full or unavailable — ignore
+  }
+}
+
 /**
  * Normalizes question text for deduplication matching (trimmed, lowercased, single whitespace).
  */
@@ -123,10 +190,22 @@ function getCurrentUserIdentifier() {
 
 export function useErpGuide() {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState([]);
+  const [sessions, setSessions] = useState(() =>
+    loadStoredSessions(
+      sessionsStorageKey(getCurrentUserIdentifier()),
+      legacyHistoryStorageKey(getCurrentUserIdentifier())
+    )
+  );
+  const [activeSessionId, setActiveSessionId] = useState(
+    () => sessions[0]?.id || null
+  );
+  const [messages, setMessages] = useState(() =>
+    sessions[0] ? sessions[0].messages : []
+  );
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   // References to manage guards, abort controllers, timers and DOM scroll
   const isSubmittingRef = useRef(false);
@@ -135,6 +214,9 @@ export function useErpGuide() {
   const pendingStartTimesRef = useRef(new Map()); // requestId -> timestamp
   const chatListRef = useRef(null);
   const currentUserRef = useRef(getCurrentUserIdentifier());
+  const sessionsKeyRef = useRef(
+    sessionsStorageKey(getCurrentUserIdentifier())
+  );
 
   /**
    * Smoothly scrolls chat message list to bottom.
@@ -206,11 +288,19 @@ export function useErpGuide() {
       const latestUser = getCurrentUserIdentifier();
       if (latestUser !== currentUserRef.current) {
         currentUserRef.current = latestUser;
+        sessionsKeyRef.current = sessionsStorageKey(latestUser);
         cancelPendingChecks();
-        setMessages([]);
+        const loaded = loadStoredSessions(
+          sessionsKeyRef.current,
+          legacyHistoryStorageKey(latestUser)
+        );
+        setSessions(loaded);
+        setActiveSessionId(loaded[0]?.id || null);
+        setMessages(loaded[0]?.messages || []);
         setInput('');
         setIsSending(false);
         isSubmittingRef.current = false;
+        setIsHistoryOpen(false);
       }
     };
 
@@ -222,6 +312,57 @@ export function useErpGuide() {
       clearInterval(interval);
     };
   }, [cancelPendingChecks]);
+
+  /**
+   * Persists the active session's messages into the sessions list whenever they change.
+   */
+  useEffect(() => {
+    if (!activeSessionId) return;
+
+    setSessions((prev) => {
+      const idx = prev.findIndex((s) => s.id === activeSessionId);
+      const sessionMessages = messages.slice(-MAX_SESSION_MESSAGES);
+      const title = (
+        messages.find((m) => m.question)?.question || 'New chat'
+      ).slice(0, 60);
+
+      if (idx === -1) {
+        if (sessionMessages.length === 0) return prev;
+        const next = [
+          {
+            id: activeSessionId,
+            title,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: sessionMessages,
+          },
+          ...prev,
+        ].slice(0, MAX_SESSIONS);
+        saveStoredSessions(sessionsKeyRef.current, next);
+        return next;
+      }
+
+      const existing = prev[idx];
+      const lastExisting = existing.messages[existing.messages.length - 1];
+      const lastCurrent = sessionMessages[sessionMessages.length - 1];
+      const unchanged =
+        existing.title === title &&
+        existing.messages.length === sessionMessages.length &&
+        lastExisting?.id === lastCurrent?.id &&
+        lastExisting?.status === lastCurrent?.status;
+      if (unchanged) return prev;
+
+      const next = prev
+        .map((s, i) =>
+          i === idx
+            ? { ...s, title, updatedAt: Date.now(), messages: sessionMessages }
+            : s
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      saveStoredSessions(sessionsKeyRef.current, next);
+      return next;
+    });
+  }, [messages, activeSessionId]);
 
   /**
    * Performs an API request (initial or pending re-check or retry) for a message entry.
@@ -249,6 +390,9 @@ export function useErpGuide() {
           cancelPendingChecks(requestId);
 
           const answerText = extractAnswerText(response.data);
+          const followUpSuggestions = Array.isArray(response.data?.suggestions)
+            ? response.data.suggestions
+            : [];
 
           setMessages((prev) =>
             prev.map((msg) =>
@@ -257,6 +401,7 @@ export function useErpGuide() {
                     ...msg,
                     status: 'success',
                     answer: answerText,
+                    suggestions: followUpSuggestions,
                     errorType: null,
                     errorMessage: null,
                     timestamp: Date.now(),
@@ -326,7 +471,7 @@ export function useErpGuide() {
           errorType = 'rate_limit';
           errorMessage =
             error.message ||
-            'Rate limit reached: Maximum 10 questions per 15-minute window. Please wait before asking again.';
+            'Too many requests right now. Please wait a minute and try again.';
         } else if (error.isUnavailable || error.status === 503) {
           errorType = 'unavailable';
           errorMessage =
@@ -457,18 +602,132 @@ export function useErpGuide() {
   );
 
   /**
-   * Clears the entire chat conversation history.
+   * Starts a brand-new empty conversation session.
    */
-  const clearChat = useCallback(() => {
+  const startNewSession = useCallback(() => {
     cancelPendingChecks();
+    setActiveSessionId(generateUUID());
     setMessages([]);
     setInput('');
     setIsSending(false);
     isSubmittingRef.current = false;
+    setIsHistoryOpen(false);
   }, [cancelPendingChecks]);
+
+  /**
+   * Switches the visible conversation to a persisted session.
+   */
+  const switchSession = useCallback(
+    (sessionId) => {
+      if (sessionId === activeSessionId) {
+        setIsHistoryOpen(false);
+        return;
+      }
+      cancelPendingChecks();
+      const target = sessions.find((s) => s.id === sessionId);
+      setActiveSessionId(sessionId);
+      setMessages(target ? target.messages : []);
+      setInput('');
+      setIsSending(false);
+      isSubmittingRef.current = false;
+      setIsHistoryOpen(false);
+    },
+    [sessions, activeSessionId, cancelPendingChecks]
+  );
+
+  /**
+   * Deletes a persisted session; falls back to another session or a new chat.
+   */
+  const deleteSession = useCallback(
+    (sessionId) => {
+      const remaining = sessions.filter((s) => s.id !== sessionId);
+      setSessions(remaining);
+      saveStoredSessions(sessionsKeyRef.current, remaining);
+      if (sessionId === activeSessionId) {
+        if (remaining.length > 0) {
+          switchSession(remaining[0].id);
+        } else {
+          startNewSession();
+        }
+      }
+    },
+    [sessions, activeSessionId, switchSession, startNewSession]
+  );
+
+  /**
+   * Renames a persisted session.
+   */
+  const renameSession = useCallback((sessionId, title) => {
+    const trimmed = (title || '').trim();
+    if (!trimmed) return;
+    setSessions((prev) => {
+      const next = prev.map((s) =>
+        s.id === sessionId
+          ? { ...s, title: trimmed.slice(0, 60), updatedAt: Date.now() }
+          : s
+      );
+      saveStoredSessions(sessionsKeyRef.current, next);
+      return next;
+    });
+  }, []);
+
+  /**
+   * Clears all persisted sessions and starts fresh.
+   */
+  const clearHistory = useCallback(() => {
+    setSessions([]);
+    saveStoredSessions(sessionsKeyRef.current, []);
+    startNewSession();
+  }, [startNewSession]);
+
+  /**
+   * Whenever the chat widget is opened, begin a fresh new-chat session.
+   * Previous conversations remain available in the history panel.
+   */
+  useEffect(() => {
+    if (isOpen) {
+      startNewSession();
+    }
+  }, [isOpen, startNewSession]);
+
+  /**
+   * Stops in-flight answer generation: aborts requests and marks pending entries as stopped.
+   */
+  const stopGeneration = useCallback(() => {
+    const pendingIds = messages
+      .filter((m) => m.status === 'pending')
+      .map((m) => m.id);
+    if (pendingIds.length === 0) return;
+
+    pendingIds.forEach((id) => {
+      const controller = activeControllersRef.current.get(id);
+      if (controller) controller.abort();
+      const timer = pendingTimersRef.current.get(id);
+      if (timer) clearTimeout(timer);
+      pendingTimersRef.current.delete(id);
+      pendingStartTimesRef.current.delete(id);
+      activeControllersRef.current.delete(id);
+    });
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        pendingIds.includes(m.id)
+          ? {
+              ...m,
+              status: 'stopped',
+              errorMessage: 'Answer generation was stopped.',
+              allowRetry: true,
+            }
+          : m
+      )
+    );
+    setIsSending(false);
+    isSubmittingRef.current = false;
+  }, [messages]);
 
   return {
     isOpen,
+    renameSession,
     setIsOpen,
     messages,
     input,
@@ -478,7 +737,15 @@ export function useErpGuide() {
     chatListRef,
     submitQuestion,
     retryMessage,
-    clearChat,
+    stopGeneration,
+    sessions,
+    activeSessionId,
+    isHistoryOpen,
+    setIsHistoryOpen,
+    switchSession,
+    startNewSession,
+    deleteSession,
+    clearHistory,
     scrollToBottom,
   };
 }
