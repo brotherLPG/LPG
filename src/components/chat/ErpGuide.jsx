@@ -217,10 +217,10 @@ function ErpGuide() {
 
   return (
     <>
-      {/* Ask Question Launcher — icon-only AI button */}
-      <div className="fixed bottom-20 right-4 z-50 flex flex-col items-end">
+      {/* Ask Question launcher — sits under the calculator, clear of page actions */}
+      <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2">
         {!isOpen && (
-          <span className="rounded-full ms-5 bg-[#005a36] px-3 py-1 text-[11px] font-semibold text-white shadow-md ring-1 ring-white/20">
+          <span className="rounded-full bg-[#005a36] px-3 py-1 text-[11px] font-semibold text-white shadow-md ring-1 ring-white/20">
             Ask Question
           </span>
         )}
@@ -229,14 +229,14 @@ function ErpGuide() {
           onClick={() => setIsOpen((open) => !open)}
           aria-label={isOpen ? 'Close assistant' : 'Open AI assistant'}
           title={isOpen ? 'Close assistant' : 'Ask AI assistant'}
-        className="group fixed bottom-6  z-50 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#007a47] via-[#005a36] to-[#003d24] text-white shadow-[0_8px_24px_rgba(0,90,54,0.45)] ring-1 ring-white/20 transition-all duration-300 hover:scale-110 hover:shadow-[0_12px_32px_rgba(0,90,54,0.55)] active:scale-95 cursor-pointer select-none"
+          className="group relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#007a47] via-[#005a36] to-[#003d24] text-white shadow-[0_8px_24px_rgba(0,90,54,0.45)] ring-1 ring-white/20 transition-all duration-300 hover:scale-110 hover:shadow-[0_12px_32px_rgba(0,90,54,0.55)] active:scale-95 cursor-pointer select-none"
         >
           {isOpen ? (
             <X className="h-6 w-6 transition-transform duration-200" />
           ) : (
             <>
               <Sparkles className="h-6 w-6 text-emerald-200 transition-all duration-300 group-hover:rotate-12 group-hover:scale-110 group-hover:text-amber-200" />
-              <span className="absolute flex h-3.5 w-3.5">
+              <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60"></span>
                 <span className="relative inline-flex h-3.5 w-3.5 rounded-full border-2 border-[#005a36] bg-emerald-400"></span>
               </span>
@@ -250,7 +250,7 @@ function ErpGuide() {
         <div
           role="dialog"
           aria-label="Ask Question Chat Panel"
-          className="fixed bottom-20 right-6 z-50 w-[360px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[82vh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all"
+          className="fixed bottom-44 right-6 z-50 w-[360px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-13rem)] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all"
         >
           {/* Header */}
           <div className="flex items-center justify-between bg-[#005a36] px-4 py-3 select-none">

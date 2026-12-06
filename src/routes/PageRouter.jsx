@@ -82,7 +82,7 @@ import PaymentDetails from '../Pages/Payments/PaymentDetails';
 function PageRouter() {
   // Router container
   return (
-    <div className="flex-1 overflow-y-auto">
+    <div className="flex-1 overflow-y-auto pb-44">
       <Routes>
         {/* Public Route */}
         <Route path="/" element={<Login />} />

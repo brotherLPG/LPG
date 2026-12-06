@@ -77,7 +77,7 @@ function CalculatorWidget() {
         type="button"
         onClick={() => setIsOpen((open) => !open)}
         aria-label="Open calculator"
-        className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full border border-blue-400 dark:border-blue-900/50 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 shadow-xl transition-transform hover:scale-105 active:scale-95"
+        className="fixed bottom-24 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full border border-blue-400 dark:border-blue-900/50 bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 shadow-xl transition-transform hover:scale-105 active:scale-95"
       >
         {isOpen ? (
           <X className="h-5 w-5 text-slate-600" />
@@ -88,7 +88,7 @@ function CalculatorWidget() {
 
       {/* Calculator panel */}
       {isOpen && (
-        <div className="fixed bottom-24 right-6 z-50 w-80 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl shadow-slate-600/10">
+        <div className="fixed bottom-44 right-6 z-50 w-80 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl shadow-slate-600/10">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-blue-100 dark:border-blue-900/40 bg-blue-50 dark:bg-blue-950/40 px-4 py-3">
             <div className="flex items-center gap-2 text-blue-800 dark:text-blue-200">
