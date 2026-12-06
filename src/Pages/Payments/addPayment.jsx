@@ -25,6 +25,19 @@ const formatInvoiceDate = (value) => {
 const parseAmount = (value) =>
   Number(String(value || "").replace(/,/g, "").trim()) || 0;
 
+const moneyFromLabel = (label) => {
+  const match = String(label || "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const value = Number(match[0]);
+  return Number.isFinite(value) ? roundMoney(value) : null;
+};
+
+const formatMoneyInput = (value) => {
+  const rounded = roundMoney(value);
+  if (!Number.isFinite(rounded) || rounded <= 0) return "";
+  return rounded.toFixed(2);
+};
+
 const formatAccountOptionLabel = (account) => {
   const base =
     account.label ||
@@ -375,9 +388,18 @@ function AddPayment() {
 
   const addPaymentRow = () => {
     paymentSeq.current += 1;
+    const accounts = formOptions?.data?.accounts || [];
+    const cashAccount = accounts.find((account) =>
+      /cash on hand/i.test(`${account.accountName || ""} ${account.label || ""}`)
+    );
     setPaymentRows((previous) => [
       ...previous,
-      { id: paymentSeq.current, paymentMethod: "cash", accountId: "", amount: "" },
+      {
+        id: paymentSeq.current,
+        paymentMethod: "cash",
+        accountId: cashAccount?._id || "",
+        amount: "",
+      },
     ]);
   };
 
@@ -396,6 +418,7 @@ function AddPayment() {
       accountId: row.accountId,
       paymentMethod: (row.paymentMethod || "cash").toLowerCase(),
       amount: roundMoney(Number(row.amount) || 0),
+      referenceNumber: formData.referenceNumber.trim(),
     }))
     .filter((row) => row.amount > 0);
 
@@ -463,6 +486,20 @@ function AddPayment() {
       0
     )
   );
+  const displayedRemaining = moneyFromLabel(ledgerBalanceLabel);
+  const creditRemaining = Number(partyFormOptions?.data?.customerCreditAmount);
+  const remainingDueAmount = (() => {
+    if (!formData.customerId) return 0;
+    if (isRefund) {
+      if (Number.isFinite(creditRemaining) && creditRemaining > 0) return roundMoney(creditRemaining);
+      if (displayedRemaining != null && displayedRemaining < 0) return roundMoney(Math.abs(displayedRemaining));
+      return totalAllocatableAmount;
+    }
+    if (displayedRemaining != null && displayedRemaining > 0) return displayedRemaining;
+    const ledger = Number(partyFormOptions?.data?.ledgerBalance);
+    if (Number.isFinite(ledger) && ledger > 0) return roundMoney(ledger);
+    return totalAllocatableAmount;
+  })();
   const appliedAmountsTotal = activeSelectedInvoices.reduce(
     (total, invoiceId) => total + parseAmount(activeAllocationAmounts[invoiceId]),
     0
@@ -646,7 +683,7 @@ function AddPayment() {
             {/* Card 3: Financial Execution Details */}
             <div className="rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm overflow-hidden mt-3">
               <div className="border-b border-slate-200 dark:border-gray-700 p-4">
-                <h2 className="border-b border-slate-100 dark:border-gray-800 text-[16px] font-bold text-BLUE-dark">
+                <h2 className="text-[16px] font-bold text-BLUE-dark">
                   Financial Execution Details
                 </h2>
               </div>
@@ -664,6 +701,18 @@ function AddPayment() {
                     placeholder="e.g. TRF-88421"
                     className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none focus:border-[#008951] focus:ring-2 focus:ring-emerald-100"
                   />
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={addPaymentRow}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#1E40AF] px-3 py-1.5 text-sm font-medium text-accent-blue transition hover:bg-slate-50 dark:hover:bg-gray-800"
+                  >
+                    <Plus className="h-4 w-4" /> Add payment
+                  </button>
+                  <p className="text-sm text-slate-600 dark:text-gray-400">
+                    Split this voucher across more than one account.
+                  </p>
                 </div>
                 {paymentRows.map((row, index) => (
                   <div
@@ -696,7 +745,7 @@ function AddPayment() {
                             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gray-500" />
                           </div>
                         </div>
-                        <div className="sm:w-48 sm:shrink-0">
+                        <div className="sm:w-56 sm:shrink-0">
                           <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-gray-400">
                             Amount
                           </label>
@@ -704,15 +753,15 @@ function AddPayment() {
                             {index === paymentRows.length - 1 && (
                               <button
                                 type="button"
-                                title="Fill the remaining amount on the last payment"
-                                aria-label="Fill the remaining amount on the last payment"
-                                disabled={totalAllocatableAmount <= 0}
+                                title="Fill the remaining amount"
+                                aria-label="Fill the remaining amount"
+                                disabled={remainingDueAmount <= 0}
                                 onClick={() => {
                                   const others = paymentRows
                                     .slice(0, -1)
                                     .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-                                  const nextAmount = roundMoney(Math.max(0, totalAllocatableAmount - others));
-                                  updatePaymentRow(row.id, "amount", nextAmount > 0 ? String(nextAmount) : "");
+                                  const nextAmount = roundMoney(Math.max(0, remainingDueAmount - others));
+                                  updatePaymentRow(row.id, "amount", formatMoneyInput(nextAmount));
                                 }}
                                 className="absolute left-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-accent-blue transition hover:bg-blue-50 dark:hover:bg-blue-950 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
                               >
