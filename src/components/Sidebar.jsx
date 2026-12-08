@@ -1,5 +1,6 @@
 import { 
-  LayoutDashboard, 
+  LayoutDashboard,
+  BarChart3, 
   Package, 
   ShieldCheck, 
   DollarSign,
@@ -61,6 +62,12 @@ const menuItems = [
     path: "/Dashboard",
     // Always visible — no module gate
     modules: null,
+  },
+  {
+    icon: BarChart3,
+    label: "Summary",
+    path: "/reports/summary",
+    modules: ["reports"],
   },
 
   {

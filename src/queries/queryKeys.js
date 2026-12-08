@@ -231,6 +231,11 @@ export const queryKeys = {
     inventoryAlerts: (params) => ['dashboard', 'inventory-alerts', params],
   },
 
+  summary: {
+    report: (params) => ['reports', 'summary', params],
+    transactions: (params) => ['reports', 'summary', 'transactions', params],
+  },
+
   // =========================
   // Sales
   // =========================

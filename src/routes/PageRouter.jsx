@@ -4,6 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import Dashboard from '../Pages/Dashboard/Dashboard';
 import Events from '../Pages/Events/Events';
 import Reports from '../Pages/Reports/Reports';
+import Summary from '../Pages/Reports/Summary';
 import Settings from '../Pages/Settings/Settings';
 import Login from '../Pages/Login/Login';
 import Cylinders from '../Pages/Cylinders/Cylinders';
@@ -98,6 +99,7 @@ function PageRouter() {
         <Route path="/users-roles/Permissions" element={<RolePermissions />} />
         <Route path="/Events" element={<Events />} />
         <Route path="/reports" element={<Reports />} />
+        <Route path="/reports/summary" element={<Summary />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/cylinders" element={<Cylinders />} />
         <Route path="/registration" element={<Registration />} />
