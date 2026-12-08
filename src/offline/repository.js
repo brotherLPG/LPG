@@ -424,6 +424,14 @@ async function allLpgReceipts() {
   return db.lpgReceipts.toArray();
 }
 
+async function allGasLeaks() {
+  return db.gasLeaks.toArray();
+}
+
+async function allGasReserves() {
+  return db.gasReserves.toArray();
+}
+
 async function allEmployees() {
   return db.employees.toArray();
 }
@@ -583,6 +591,16 @@ function assertSupplierPayload(payload) {
 
 async function findFilling(id) {
   const rows = await allFillingBatches();
+  return rows.find((row) => sameParty(row.localId, id) || sameParty(row.serverId, id) || sameParty(rowRecord(row)._id, id)) || null;
+}
+
+async function findGasLeak(id) {
+  const rows = await allGasLeaks();
+  return rows.find((row) => sameParty(row.localId, id) || sameParty(row.serverId, id) || sameParty(rowRecord(row)._id, id)) || null;
+}
+
+async function findGasReserve(id) {
+  const rows = await allGasReserves();
   return rows.find((row) => sameParty(row.localId, id) || sameParty(row.serverId, id) || sameParty(rowRecord(row)._id, id)) || null;
 }
 
@@ -1815,6 +1833,16 @@ function moneyBaselineFrom(record, kind) {
 }
 
 async function storedOperationDetail(path) {
+  const leakMatch = String(path || '').match(/^\/gas-leaks\/([^/]+)$/);
+  if (leakMatch && leakMatch[1] !== 'record') {
+    const row = await findGasLeak(leakMatch[1]);
+    if (row) return envelope('Gas leak fetched', rowRecord(row));
+  }
+  const reserveMatch = String(path || '').match(/^\/gas-reserves\/([^/]+)$/);
+  if (reserveMatch && reserveMatch[1] !== 'record') {
+    const row = await findGasReserve(reserveMatch[1]);
+    if (row) return envelope('Gas reserve fetched', rowRecord(row));
+  }
   const match = String(path || '').match(/^\/(filling-batches|lpg-receipts)\/([^/]+)$/);
   if (!match || match[2] === 'form-options') return null;
   const items = await cachedListItems(`/${match[1]}`);
@@ -2704,7 +2732,10 @@ export async function queueFillingUpdate(id, payload) {
 
 function receiptGasKg(record) {
   if (!record || record.receiptStatus === 'pending') return 0;
-  return Number(record.receivedQuantityKg) || 0;
+  if (record.netQuantityKg != null && record.netQuantityKg !== '') return Number(record.netQuantityKg) || 0;
+  const billed = Number(record.receivedQuantityKg) || 0;
+  const leak = Number(record.leakQuantityKg) || 0;
+  return roundMoney(Math.max(0, billed - leak));
 }
 
 async function pendingReceiptKg() {
@@ -2715,6 +2746,37 @@ async function pendingReceiptKg() {
     kg += current - baseline;
   }
   return roundMoney(kg);
+}
+
+async function pendingLeakKg(ignoreLocalId) {
+  let kg = 0;
+  for (const row of await allGasLeaks()) {
+    if (ignoreLocalId && row.localId === ignoreLocalId) continue;
+    const current = Number(rowRecord(row).leakQuantityKg) || 0;
+    const baseline = row.syncStatus === 'synced'
+      ? current
+      : Number(row.stockBaseline?.leakQuantityKg) || 0;
+    kg += current - baseline;
+  }
+  return roundMoney(kg);
+}
+
+async function pendingReserveKg(ignoreLocalId) {
+  let kg = 0;
+  for (const row of await allGasReserves()) {
+    if (ignoreLocalId && row.localId === ignoreLocalId) continue;
+    const current = Number(rowRecord(row).reserveQuantityKg) || 0;
+    const baseline = row.syncStatus === 'synced'
+      ? current
+      : Number(row.stockBaseline?.reserveQuantityKg) || 0;
+    kg += current - baseline;
+  }
+  return roundMoney(kg);
+}
+
+async function pendingTankDrawKg() {
+  const { kg } = await pendingFillEffect();
+  return roundMoney(kg - await pendingReceiptKg() + await pendingLeakKg() + await pendingReserveKg());
 }
 
 async function tankSnapshot() {
@@ -2744,6 +2806,11 @@ async function employeeNameFor(employeeId) {
 function assertReceiptPayload(payload) {
   if (!payload.supplierId) throw offlineReject('Supplier is required.');
   if (!(Number(payload.receivedQuantityKg) > 0)) throw offlineReject('Received quantity must be greater than 0.');
+  const leak = payload.leakQuantityKg === '' || payload.leakQuantityKg == null ? 0 : Number(payload.leakQuantityKg);
+  if (!Number.isFinite(leak) || leak < 0) throw offlineReject('Leak quantity cannot be negative.');
+  if (leak >= Number(payload.receivedQuantityKg)) {
+    throw offlineReject('Leak quantity must be less than the supplier quantity.');
+  }
   if (String(payload.truckRegistrationNumber || '').trim().length < 3) {
     throw offlineReject('Truck registration must contain at least 3 characters.');
   }
@@ -2769,7 +2836,7 @@ async function assertReceiptTank(record, ignoreLocalId) {
     if (row.localId === ignoreLocalId || row.syncStatus === 'synced') return sum;
     return sum + receiptGasKg(rowRecord(row));
   }, 0);
-  const next = current - reservedFill + reservedReceipt + (Number(record.receivedQuantityKg) || 0);
+  const next = current - reservedFill + reservedReceipt - await pendingLeakKg() - await pendingReserveKg() + receiptGasKg(record);
   if (next > Number(capacity) + 0.001) {
     throw offlineReject('The storage tank does not have room for this delivery.');
   }
@@ -2779,6 +2846,10 @@ async function buildReceiptRecord(payload, localId, previous = {}) {
   const supplier = await findSupplier(payload.supplierId || previous.supplierId);
   const supplierRecord = supplier ? rowRecord(supplier) : {};
   const qty = Number(payload.receivedQuantityKg ?? previous.receivedQuantityKg) || 0;
+  const leak = payload.leakQuantityKg != null && payload.leakQuantityKg !== ''
+    ? Number(payload.leakQuantityKg) || 0
+    : Number(previous.leakQuantityKg) || 0;
+  const net = roundMoney(Math.max(0, qty - leak));
   const rate = Number(payload.purchaseRatePerKg ?? previous.purchaseRatePerKg) || 0;
   const total = roundMoney(qty * rate);
   const status = payload.saveAsDraft ? 'pending' : (payload.receiptStatus || previous.receiptStatus || 'confirmed');
@@ -2800,6 +2871,8 @@ async function buildReceiptRecord(payload, localId, previous = {}) {
     receivedAt: payload.receivedAt || previous.receivedAt || now,
     truckRegistrationNumber: payload.truckRegistrationNumber ?? previous.truckRegistrationNumber ?? '',
     receivedQuantityKg: qty,
+    leakQuantityKg: roundMoney(Math.max(0, leak)),
+    netQuantityKg: net,
     purchaseRatePerKg: rate,
     totalPurchaseAmount: total,
     paidAmount: roundMoney(paid),
@@ -2894,6 +2967,190 @@ export async function queueReceiptUpdate(id, payload) {
   }
   emitSync();
   return envelope('LPG receipt updated on this computer', record);
+}
+
+function assertGasLeakPayload(payload) {
+  const kg = Number(payload.leakQuantityKg);
+  if (!(kg > 0)) throw offlineReject('Leak quantity must be greater than 0.');
+  const date = new Date(payload.leakedAt || Date.now());
+  if (Number.isNaN(date.getTime())) throw offlineReject('Leak date is not valid.');
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  if (date > end) throw offlineReject('Leak date cannot be in the future.');
+}
+
+async function assertGasLeakTank(kg, ignoreLocalId) {
+  const current = await plantTankQuantity();
+  if (current == null) return;
+  const reserved = (await allFillingBatches()).reduce((sum, row) => {
+    if (row.syncStatus === 'synced') return sum;
+    const saved = rowRecord(row);
+    if (saved.batchStatus === 'pending') return sum;
+    return sum + (Number(saved.actualLpgUsedKg) || 0);
+  }, 0);
+  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg(ignoreLocalId) - await pendingReserveKg());
+  if (kg > available + 0.001) throw offlineReject('Leak quantity is greater than the gas still in the tank.');
+}
+
+async function buildGasLeakRecord(payload, localId, previous = {}) {
+  const tank = await tankSnapshot();
+  const now = new Date().toISOString();
+  return {
+    _id: previous._id || localId,
+    leakNumber: previous.leakNumber || `OFF-${String(localId).slice(-6).toUpperCase()}`,
+    leakQuantityKg: roundMoney(Number(payload.leakQuantityKg ?? previous.leakQuantityKg) || 0),
+    leakedAt: payload.leakedAt || previous.leakedAt || now,
+    remarks: payload.remarks ?? previous.remarks ?? '',
+    storageTankId: payload.storageTankId || previous.storageTankId || tank?._id || null,
+    tankName: previous.tankName || tank?.tankName || '',
+    provisional: true,
+    syncStatus: 'pending',
+    createdAt: previous.createdAt || now,
+    updatedAt: now,
+  };
+}
+
+export async function queueGasLeakCreate(payload) {
+  assertGasLeakPayload(payload);
+  const localId = newLocalId();
+  const record = await buildGasLeakRecord(payload, localId);
+  await assertGasLeakTank(record.leakQuantityKg, localId);
+  await db.gasLeaks.put({
+    localId,
+    serverId: '',
+    syncStatus: 'pending',
+    origin: 'local',
+    record,
+    updatedAt: record.updatedAt,
+  });
+  await enqueue({ entity: 'gasLeak', action: 'create', localId, payload });
+  emitSync();
+  return envelope('Gas leak saved on this computer', record);
+}
+
+export async function queueGasLeakUpdate(id, payload) {
+  const existing = await findGasLeak(id);
+  if (!existing) throw offlineReject('This gas leak is not on this computer yet.');
+  const merged = { ...rowRecord(existing), ...payload };
+  assertGasLeakPayload(merged);
+  const record = await buildGasLeakRecord(payload, existing.localId, rowRecord(existing));
+  await assertGasLeakTank(record.leakQuantityKg, existing.localId);
+  const stockBaseline = existing.syncStatus === 'synced' && !existing.stockBaseline
+    ? rowRecord(existing)
+    : existing.stockBaseline || null;
+  await db.gasLeaks.put({
+    ...existing,
+    stockBaseline,
+    syncStatus: 'pending',
+    record,
+    updatedAt: record.updatedAt,
+  });
+  const createOp = await pendingCreate('gasLeak', existing.localId);
+  if (createOp) {
+    createOp.payload = { ...createOp.payload, ...payload };
+    createOp.status = 'pending';
+    createOp.updatedAt = new Date().toISOString();
+    await db.queue.put(createOp);
+  } else if (existing.serverId) {
+    await enqueue({ entity: 'gasLeak', action: 'update', localId: existing.localId, payload });
+  } else {
+    await enqueue({ entity: 'gasLeak', action: 'create', localId: existing.localId, payload });
+  }
+  emitSync();
+  return envelope('Gas leak updated on this computer', record);
+}
+
+function assertGasReservePayload(payload) {
+  const kg = Number(payload.reserveQuantityKg);
+  if (!(kg > 0)) throw offlineReject('Reserve quantity must be greater than 0.');
+  const date = new Date(payload.reservedAt || Date.now());
+  if (Number.isNaN(date.getTime())) throw offlineReject('Reserve date is not valid.');
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  if (date > end) throw offlineReject('Reserve date cannot be in the future.');
+}
+
+async function assertGasReserveTank(kg, ignoreLocalId) {
+  const current = await plantTankQuantity();
+  if (current == null) return;
+  const reserved = (await allFillingBatches()).reduce((sum, row) => {
+    if (row.syncStatus === 'synced') return sum;
+    const saved = rowRecord(row);
+    if (saved.batchStatus === 'pending') return sum;
+    return sum + (Number(saved.actualLpgUsedKg) || 0);
+  }, 0);
+  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() - await pendingReserveKg(ignoreLocalId));
+  if (kg > available + 0.001) throw offlineReject('Reserve quantity is greater than the gas still in the tank.');
+}
+
+async function buildGasReserveRecord(payload, localId, previous = {}) {
+  const tank = await tankSnapshot();
+  const now = new Date().toISOString();
+  return {
+    _id: previous._id || localId,
+    reserveNumber: previous.reserveNumber || `OFF-${String(localId).slice(-6).toUpperCase()}`,
+    reserveQuantityKg: roundMoney(Number(payload.reserveQuantityKg ?? previous.reserveQuantityKg) || 0),
+    reservedAt: payload.reservedAt || previous.reservedAt || now,
+    remarks: payload.remarks ?? previous.remarks ?? '',
+    costPerKg: Number(previous.costPerKg) || 0,
+    valueAmount: Number(previous.valueAmount) || 0,
+    storageTankId: payload.storageTankId || previous.storageTankId || tank?._id || null,
+    tankName: previous.tankName || tank?.tankName || '',
+    provisional: true,
+    syncStatus: 'pending',
+    createdAt: previous.createdAt || now,
+    updatedAt: now,
+  };
+}
+
+export async function queueGasReserveCreate(payload) {
+  assertGasReservePayload(payload);
+  const localId = newLocalId();
+  const record = await buildGasReserveRecord(payload, localId);
+  await assertGasReserveTank(record.reserveQuantityKg, localId);
+  await db.gasReserves.put({
+    localId,
+    serverId: '',
+    syncStatus: 'pending',
+    origin: 'local',
+    record,
+    updatedAt: record.updatedAt,
+  });
+  await enqueue({ entity: 'gasReserve', action: 'create', localId, payload });
+  emitSync();
+  return envelope('Reserve gas saved on this computer', record);
+}
+
+export async function queueGasReserveUpdate(id, payload) {
+  const existing = await findGasReserve(id);
+  if (!existing) throw offlineReject('This reserve gas is not on this computer yet.');
+  const merged = { ...rowRecord(existing), ...payload };
+  assertGasReservePayload(merged);
+  const record = await buildGasReserveRecord(payload, existing.localId, rowRecord(existing));
+  await assertGasReserveTank(record.reserveQuantityKg, existing.localId);
+  const stockBaseline = existing.syncStatus === 'synced' && !existing.stockBaseline
+    ? rowRecord(existing)
+    : existing.stockBaseline || null;
+  await db.gasReserves.put({
+    ...existing,
+    stockBaseline,
+    syncStatus: 'pending',
+    record,
+    updatedAt: record.updatedAt,
+  });
+  const createOp = await pendingCreate('gasReserve', existing.localId);
+  if (createOp) {
+    createOp.payload = { ...createOp.payload, ...payload };
+    createOp.status = 'pending';
+    createOp.updatedAt = new Date().toISOString();
+    await db.queue.put(createOp);
+  } else if (existing.serverId) {
+    await enqueue({ entity: 'gasReserve', action: 'update', localId: existing.localId, payload });
+  } else {
+    await enqueue({ entity: 'gasReserve', action: 'create', localId: existing.localId, payload });
+  }
+  emitSync();
+  return envelope('Reserve gas updated on this computer', record);
 }
 
 async function receiptsForStoredSale(saleRow) {
@@ -3308,21 +3565,45 @@ function fillingLineTotals(line) {
   const expected = roundMoney(count * weight);
   const hasResidual = line.residualRecoveredKg != null && line.residualRecoveredKg !== '';
   const hasActual = line.actualLpgUsedKg != null && line.actualLpgUsedKg !== '';
+  const hasReserve = line.reserveGasKg != null && line.reserveGasKg !== '';
   let residual = hasResidual ? Number(line.residualRecoveredKg) : null;
   let actual = hasActual ? Number(line.actualLpgUsedKg) : null;
-  if (actual == null && residual == null) {
+  let reserve = hasReserve ? Number(line.reserveGasKg) : null;
+  if (actual == null && residual == null && reserve == null) {
     actual = expected;
     residual = 0;
+    reserve = 0;
   } else if (actual == null) {
-    actual = roundMoney(expected - residual);
-  } else if (residual == null) {
-    residual = roundMoney(Math.max(0, expected - actual));
+    residual = residual == null ? 0 : residual;
+    reserve = reserve == null ? 0 : reserve;
+    actual = roundMoney(expected - residual + reserve);
+  } else if (residual == null && reserve == null) {
+    if (actual > expected) {
+      residual = 0;
+      reserve = roundMoney(actual - expected);
+    } else {
+      residual = roundMoney(Math.max(0, expected - actual));
+      reserve = 0;
+    }
+  } else {
+    residual = residual == null ? 0 : residual;
+    reserve = reserve == null ? roundMoney(Math.max(0, actual + residual - expected)) : reserve;
+  }
+  if (residual < -0.001) throw offlineReject('Residual recovered cannot be negative.');
+  if (reserve < -0.001) throw offlineReject('Reserve gas cannot be negative.');
+  if (residual > expected + 0.001) throw offlineReject('Residual recovered cannot exceed expected fill.');
+  if (!(actual > 0)) throw offlineReject('Actual LPG used must be greater than 0.');
+  const accounted = roundMoney(residual + actual);
+  const required = roundMoney(expected + reserve);
+  if (Math.abs(accounted - required) > 0.01) {
+    throw offlineReject('Residual plus tank usage must equal expected fill plus reserve.');
   }
   return {
     cylinderCount: count,
     targetFillWeightKg: weight,
     expectedFillKg: expected,
     residualRecoveredKg: roundMoney(residual),
+    reserveGasKg: roundMoney(reserve),
     actualLpgUsedKg: roundMoney(actual),
   };
 }
@@ -3390,6 +3671,7 @@ function fillingListSummary(records) {
     totalBatches: records.length,
     totalQuantityKg: roundMoney(completed.reduce((sum, batch) => sum + (Number(batch.actualLpgUsedKg) || 0), 0)),
     totalResidualRecoveredKg: roundMoney(completed.reduce((sum, batch) => sum + (Number(batch.residualRecoveredKg) || 0), 0)),
+    totalReserveGasKg: roundMoney(completed.reduce((sum, batch) => sum + (Number(batch.reserveGasKg) || 0), 0)),
     completed: completed.length,
     pending: records.filter((batch) => batch.batchStatus === 'pending').length,
   };
@@ -4032,9 +4314,7 @@ async function withTankActivity(data) {
   if (!data) return data;
   let next = { ...data };
   if (next.currentQuantityKg != null && next.capacityKg != null && !next.tank) {
-    const { kg } = await pendingFillEffect();
-    const added = await pendingReceiptKg();
-    const net = roundMoney(kg - added);
+    const net = await pendingTankDrawKg();
     if (net) next = applyTankKg(next, net);
   }
   const types = [
@@ -4091,9 +4371,7 @@ async function withTankActivity(data) {
 
 async function withTankReservation(data) {
   if (!data?.tank || data.tank.currentQuantityKg == null) return data;
-  const { kg } = await pendingFillEffect();
-  const added = await pendingReceiptKg();
-  const net = roundMoney(kg - added);
+  const net = await pendingTankDrawKg();
   if (!net) return data;
   return { ...data, tank: applyTankKg(data.tank, net) };
 }
@@ -4157,6 +4435,7 @@ async function buildFillingRecord(payload, localId, previous = {}) {
     targetFillWeightKg: lines[0]?.targetFillWeightKg || 0,
     expectedFillKg: roundMoney(lines.reduce((sum, line) => sum + line.expectedFillKg, 0)),
     residualRecoveredKg: roundMoney(lines.reduce((sum, line) => sum + line.residualRecoveredKg, 0)),
+    reserveGasKg: roundMoney(lines.reduce((sum, line) => sum + (line.reserveGasKg || 0), 0)),
     actualLpgUsedKg: roundMoney(lines.reduce((sum, line) => sum + line.actualLpgUsedKg, 0)),
     cylinderTypeId: lines[0]?.cylinderTypeId || previous.cylinderTypeId || null,
     cylinderTypeName,
@@ -4209,7 +4488,7 @@ async function assertFillingTank(record, ignoreLocalId) {
     if (saved.batchStatus === 'pending') return sum;
     return sum + (Number(saved.actualLpgUsedKg) || 0);
   }, 0);
-  const available = roundMoney(current - reserved + await pendingReceiptKg());
+  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() - await pendingReserveKg());
   if ((Number(record.actualLpgUsedKg) || 0) > available + 0.001) {
     throw offlineReject('The storage tank does not have enough gas for this batch.');
   }
@@ -5180,9 +5459,7 @@ async function withPendingParties(data) {
     };
   }
   if (data.tankCode && data.currentQuantityKg != null && data.capacityKg != null && !data.tank) {
-    const { kg } = await pendingFillEffect();
-    const added = await pendingReceiptKg();
-    const net = roundMoney(kg - added);
+    const net = await pendingTankDrawKg();
     if (net) Object.assign(next, applyTankKg(data, net));
   }
   if (data.accountCode && data.currentBalanceAmount != null && !Array.isArray(data.items)) {
@@ -5759,6 +6036,56 @@ export async function serveGet(config) {
     const data = await withInventoryAlerts(cached, params.limit || params.alertLimit || 10);
     return listed?.envelope ? { ...listed.envelope, data } : envelope('Inventory alerts fetched', data);
   }
+  if (path === '/gas-leaks') {
+    const localRows = await allGasLeaks();
+    const covered = new Set();
+    const records = [];
+    for (const row of localRows) {
+      const record = rowRecord(row);
+      if (record._id) covered.add(String(record._id));
+      if (row.serverId) covered.add(String(row.serverId));
+      records.push(record);
+    }
+    const snaps = await db.snapshots.toArray();
+    for (const snap of snaps) {
+      if (snap.path !== '/gas-leaks') continue;
+      for (const item of snap.envelope?.data?.items || []) {
+        if (!item?._id || covered.has(String(item._id))) continue;
+        covered.add(String(item._id));
+        records.push(item);
+      }
+    }
+    const search = String(params.search || '').trim().toLowerCase();
+    const filtered = records
+      .filter((record) => !search || [record.leakNumber, record.remarks].some((value) => includesText(value, search)))
+      .sort((left, right) => new Date(right.leakedAt || 0) - new Date(left.leakedAt || 0));
+    return envelope('Gas leaks fetched', paginate(filtered, params));
+  }
+  if (path === '/gas-reserves') {
+    const localRows = await allGasReserves();
+    const covered = new Set();
+    const records = [];
+    for (const row of localRows) {
+      const record = rowRecord(row);
+      if (record._id) covered.add(String(record._id));
+      if (row.serverId) covered.add(String(row.serverId));
+      records.push(record);
+    }
+    const snaps = await db.snapshots.toArray();
+    for (const snap of snaps) {
+      if (snap.path !== '/gas-reserves') continue;
+      for (const item of snap.envelope?.data?.items || []) {
+        if (!item?._id || covered.has(String(item._id))) continue;
+        covered.add(String(item._id));
+        records.push(item);
+      }
+    }
+    const search = String(params.search || '').trim().toLowerCase();
+    const filtered = records
+      .filter((record) => !search || [record.reserveNumber, record.remarks].some((value) => includesText(value, search)))
+      .sort((left, right) => new Date(right.reservedAt || 0) - new Date(left.reservedAt || 0));
+    return envelope('Gas reserves fetched', paginate(filtered, params));
+  }
   if (path === '/lpg-receipts') {
     const localRows = await allLpgReceipts();
     const snaps = await db.snapshots.toArray();
@@ -6095,6 +6422,14 @@ export async function serveWrite(config) {
   if (method === 'patch' && /^\/accounts\/[^/]+$/.test(path)) {
     return queueAccountUpdate(path.split('/')[2], payload);
   }
+  if (method === 'post' && path === '/gas-reserves') return queueGasReserveCreate(payload);
+  if (method === 'patch' && /^\/gas-reserves\/[^/]+$/.test(path)) {
+    return queueGasReserveUpdate(path.split('/')[2], payload);
+  }
+  if (method === 'post' && path === '/gas-leaks') return queueGasLeakCreate(payload);
+  if (method === 'patch' && /^\/gas-leaks\/[^/]+$/.test(path)) {
+    return queueGasLeakUpdate(path.split('/')[2], payload);
+  }
   if (method === 'post' && path === '/lpg-receipts') return queueReceiptCreate(payload);
   if (method === 'patch' && /^\/lpg-receipts\/[^/]+$/.test(path)) {
     return queueReceiptUpdate(path.split('/')[2], payload);
@@ -6341,6 +6676,7 @@ export async function mergePendingIntoResponse(config, payload) {
     totalBatches: (summary.totalBatches || 0) + freshFills.length,
     totalQuantityKg: roundMoney((summary.totalQuantityKg || 0) + completedFills.reduce((sum, batch) => sum + (Number(batch.actualLpgUsedKg) || 0), 0)),
     totalResidualRecoveredKg: roundMoney((summary.totalResidualRecoveredKg || 0) + completedFills.reduce((sum, batch) => sum + (Number(batch.residualRecoveredKg) || 0), 0)),
+    totalReserveGasKg: roundMoney((summary.totalReserveGasKg || 0) + completedFills.reduce((sum, batch) => sum + (Number(batch.reserveGasKg) || 0), 0)),
     completed: (summary.completed || 0) + completedFills.length,
     pending: (summary.pending || 0) + freshFills.filter((batch) => batch.batchStatus === 'pending').length,
   } : path === '/sales' && summary ? {
@@ -6432,6 +6768,8 @@ export async function applyServerResult(localId, entity, serverRecord) {
         : entity === 'sale' ? db.sales
           : entity === 'fillingBatch' ? db.fillingBatches
             : entity === 'lpgReceipt' ? db.lpgReceipts
+            : entity === 'gasLeak' ? db.gasLeaks
+            : entity === 'gasReserve' ? db.gasReserves
             : db.payments;
   const existing = await table.get(localId);
   if (!existing || !serverRecord?._id) return;
@@ -6440,6 +6778,12 @@ export async function applyServerResult(localId, entity, serverRecord) {
     : null;
   const receiptBeforeKg = entity === 'lpgReceipt'
     ? receiptGasKg(existing.stockBaseline || (existing.syncStatus === 'synced' ? rowRecord(existing) : null))
+    : 0;
+  const leakBeforeKg = entity === 'gasLeak'
+    ? Number((existing.stockBaseline || (existing.syncStatus === 'synced' ? rowRecord(existing) : null))?.leakQuantityKg) || 0
+    : 0;
+  const reserveBeforeKg = entity === 'gasReserve'
+    ? Number((existing.stockBaseline || (existing.syncStatus === 'synced' ? rowRecord(existing) : null))?.reserveQuantityKg) || 0
     : 0;
   const saved = {
     ...existing,
@@ -6453,6 +6797,8 @@ export async function applyServerResult(localId, entity, serverRecord) {
   await table.put(saved);
   if (entity === 'fillingBatch') await patchInventoryForFill(fillBefore, serverRecord);
   if (entity === 'lpgReceipt') await patchTankKg(receiptBeforeKg - receiptGasKg(serverRecord));
+  if (entity === 'gasLeak') await patchTankKg((Number(serverRecord.leakQuantityKg) || 0) - leakBeforeKg);
+  if (entity === 'gasReserve') await patchTankKg((Number(serverRecord.reserveQuantityKg) || 0) - reserveBeforeKg);
   if (entity === 'asset' || entity === 'expense' || entity === 'maintenance') {
     const before = existing.moneyBaseline || null;
     const previous = postedMoney(before, entity);
@@ -6548,6 +6894,8 @@ export async function discardFailedOperation(operationId) {
         : row.entity === 'sale' ? db.sales
           : row.entity === 'fillingBatch' ? db.fillingBatches
             : row.entity === 'lpgReceipt' ? db.lpgReceipts
+            : row.entity === 'gasLeak' ? db.gasLeaks
+            : row.entity === 'gasReserve' ? db.gasReserves
             : db.payments;
   const record = await table.get(row.localId);
   if (row.action === 'create' && record && !record.serverId) {
@@ -6578,6 +6926,8 @@ export async function exportOfflineBackup() {
     payments: await db.payments.toArray(),
     fillingBatches: await db.fillingBatches.toArray(),
     lpgReceipts: await db.lpgReceipts.toArray(),
+    gasLeaks: await db.gasLeaks.toArray(),
+    gasReserves: await db.gasReserves.toArray(),
     queue: await db.queue.toArray(),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });

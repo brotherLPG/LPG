@@ -10,6 +10,7 @@ import SearchableCustomerSelect from "../../components/SearchableCustomerSelect"
 function ReceiveLpg() {
   const navigate = useNavigate();
   const [quantity, setQuantity] = useState("");
+  const [leak, setLeak] = useState("");
   const [rate, setRate] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [receivedByEmployeeId, setReceivedByEmployeeId] = useState("");
@@ -37,6 +38,7 @@ function ReceiveLpg() {
   // Error states
   const [supplierIdError, setSupplierIdError] = useState("");
   const [quantityError, setQuantityError] = useState("");
+  const [leakError, setLeakError] = useState("");
   const [truckRegError, setTruckRegError] = useState("");
   const [supplierInvoiceError, setSupplierInvoiceError] = useState("");
 
@@ -58,8 +60,11 @@ function ReceiveLpg() {
     }
   }, [employees, receivedByEmployeeId]);
   
-  const totalCost = (parseFloat(quantity || 0) * parseFloat(rate || 0)).toLocaleString();
-  const formattedQuantity = parseFloat(quantity || 0).toLocaleString();
+  const billedKg = parseFloat(quantity || 0) || 0;
+  const leakKg = parseFloat(leak || 0) || 0;
+  const netKg = Math.max(0, billedKg - leakKg);
+  const totalCost = (billedKg * parseFloat(rate || 0)).toLocaleString();
+  const formattedQuantity = billedKg.toLocaleString();
 
   const clearError = (setErrorFn) => {
     setErrorFn("");
@@ -82,6 +87,17 @@ function ReceiveLpg() {
       hasError = true;
     } else {
       setQuantityError("");
+    }
+
+    const leakValue = leak === "" ? 0 : parseFloat(leak);
+    if (leak !== "" && (!Number.isFinite(leakValue) || leakValue < 0)) {
+      setLeakError("Leak quantity cannot be negative");
+      hasError = true;
+    } else if (parseFloat(quantity) > 0 && leakValue >= parseFloat(quantity)) {
+      setLeakError("Leak must be less than the supplier quantity");
+      hasError = true;
+    } else {
+      setLeakError("");
     }
 
     if (!truckReg.trim() || truckReg.trim().length < 3) {
@@ -120,6 +136,7 @@ function ReceiveLpg() {
    receivedByEmployeeId,
   //  storageTankId,
    receivedQuantityKg: parseFloat(quantity) || 0,
+   leakQuantityKg: leak === "" ? 0 : parseFloat(leak) || 0,
    purchaseRatePerKg: parseFloat(rate) || 0,
    truckRegistrationNumber: truckReg,
    receivedAt: receivedAt
@@ -335,6 +352,34 @@ function ReceiveLpg() {
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-gray-300 mb-1.5">
+                    Leak (KG)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={leak}
+                    onChange={(e) => {
+                      setLeak(e.target.value);
+                      clearError(setLeakError);
+                    }}
+                    placeholder="Leave empty if the tank did not leak"
+                    className={`w-full rounded-md border bg-white dark:bg-gray-900 px-3 py-2 text-sm text-slate-900 dark:text-gray-100 outline-none focus:ring-2 ${
+                      leakError
+                        ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
+                        : "border-slate-200 dark:border-gray-700 focus:border-[#008951] focus:ring-emerald-100"
+                    }`}
+                  />
+                  <p className="mt-1.5 text-xs text-slate-500 dark:text-gray-400">
+                    Gas lost while the tanker was unloading. If the tank leaks days later, use Gas Leaks instead.
+                  </p>
+                  {leakError && (
+                    <p className="mt-1.5 text-xs text-rose-500 dark:text-rose-400">{leakError}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-gray-300 mb-1.5">
                     Purchase Rate per KG (Rs.)
                   </label>
                   <input
@@ -401,8 +446,16 @@ function ReceiveLpg() {
             
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm text-slate-600 dark:text-gray-400">Received Quantity</span>
+                <span className="text-sm text-slate-600 dark:text-gray-400">Supplier Quantity</span>
                 <span className="font-bold text-slate-900 dark:text-gray-100">{formattedQuantity} KG</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-slate-600 dark:text-gray-400">Leak</span>
+                <span className="font-bold text-slate-900 dark:text-gray-100">{leakKg.toLocaleString()} KG</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-slate-600 dark:text-gray-400">Added to Tank</span>
+                <span className="font-bold text-slate-900 dark:text-gray-100">{netKg.toLocaleString()} KG</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-slate-600 dark:text-gray-400">Decanting Rate / KG</span>
@@ -418,7 +471,7 @@ function ReceiveLpg() {
             <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 p-3">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <p className="text-xs font-medium leading-relaxed text-emerald-900 dark:text-emerald-700">
-                Routing will instantly update TNK-001 bulk storage from 12,500 KG to {Number(12500) + Number(quantity || 0)} KG (75% Full).
+                The supplier bill stays on {formattedQuantity} KG. The tank gains {netKg.toLocaleString()} KG.
               </p>
             </div>
           </div>

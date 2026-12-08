@@ -82,7 +82,9 @@ function StorageTanks() {
   const recentReceipts = tankData?.data?.recentReceipts?.map(receipt => ({
     receipt: receipt.receiptNumber,
     supplier: receipt.supplierName,
-    quantity: `${formatNumber(receipt.receivedQuantityKg)} KG`,
+    quantity: Number(receipt.leakQuantityKg) > 0
+      ? `${formatNumber(receipt.netQuantityKg)} KG (leak ${formatNumber(receipt.leakQuantityKg)})`
+      : `${formatNumber(receipt.receivedQuantityKg)} KG`,
     date: receipt.receivedAt,
     provisional: receipt.provisional === true || String(receipt.receiptNumber || "").startsWith("OFF-") || String(receipt._id || "").startsWith("local_"),
   })) || [];
@@ -202,14 +204,16 @@ function StorageTanks() {
               Real-time storage telemetry, capacity status, and operational logs
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate("/lpg-receipts/receive")}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-bg-blue px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#007545]"
-          >
-            <CirclePlus className="h-4 w-4" strokeWidth={3} />
-            Create Receipt
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate("/lpg-receipts/receive")}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-bg-blue px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#007545]"
+            >
+              <CirclePlus className="h-4 w-4" strokeWidth={3} />
+              Create Receipt
+            </button>
+          </div>
         </div>
 
         {/* =========================================

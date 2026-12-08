@@ -8,7 +8,9 @@ import {
   Truck,
   Warehouse,
   Receipt,
+  Droplet,
   Layers,
+  Weight,
   CreditCard,
   Building,
   Loader,
@@ -114,6 +116,12 @@ const menuItems = [
     modules: ["filling-batches"],
   },
   {
+    icon: Weight,
+    label: "Reserve Gas",
+    path: "/gas-reserves",
+    modules: ["filling-batches"],
+  },
+  {
     icon: Package,
     label: "Cylinder Types",
     path: "/cylinder-types",
@@ -134,6 +142,12 @@ const menuItems = [
     icon: Receipt,
     label: "LPG Receipts",
     path: "/lpg-receipts",
+    modules: ["lpg-receipts"],
+  },
+  {
+    icon: Droplet,
+    label: "Gas Leaks",
+    path: "/gas-leaks",
     modules: ["lpg-receipts"],
   },
     {

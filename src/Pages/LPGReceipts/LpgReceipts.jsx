@@ -70,6 +70,10 @@ function LpgReceipts() {
       receivedDate: receivedDate ? receivedDate.toISOString().slice(0, 10) : "",
       truckReg: r.truckRegistrationNumber,
       quantity: r.receivedQuantityKg,
+      leak: Number(r.leakQuantityKg) || 0,
+      net: r.netQuantityKg != null
+        ? Number(r.netQuantityKg)
+        : (Number(r.receivedQuantityKg) || 0) - (Number(r.leakQuantityKg) || 0),
       rate: r.purchaseRatePerKg,
       totalCost: r.totalPurchaseAmount,
       status: r.receiptStatusLabel || (r.receiptStatus === "pending" ? "Pending" : "Confirmed"),
@@ -86,6 +90,8 @@ const handlePrintReceipt = (receipt) => {
     `Supplier: ${receipt.supplier}`,
     `Truck: ${receipt.truckReg}`,
     `Qty: ${receipt.quantity} KG`,
+    `Leak: ${receipt.leak || 0} KG`,
+    `Tank: ${receipt.net} KG`,
     `Rate: ${receipt.rate}`,
     `Total: ${receipt.totalCost}`,
     `Status: ${receipt.status}`,
@@ -160,7 +166,7 @@ const handlePrintReceipt = (receipt) => {
 
         <tbody>
           <tr>
-            <td>${receipt.quantity.toLocaleString()}</td>
+            <td>${receipt.quantity.toLocaleString()}${receipt.leak ? ` (leak ${Number(receipt.leak).toLocaleString()})` : ""}</td>
             <td>${receipt.rate.toLocaleString()}</td>
             <td class="total-cost">${receipt.totalCost.toLocaleString()}</td>
           </tr>
@@ -264,7 +270,16 @@ const handlePrintReceipt = (receipt) => {
       label: "Quantity (KG)",
       className: "bg-slate-50/80 dark:bg-gray-800/80 px-4 py-4 text-[13px] font-bold text-slate-700 dark:text-gray-300",
       cellClassName: "px-4 py-4 text-slate-600 dark:text-gray-400 text-[13px] font-medium",
-      renderCell: (item) => item.quantity.toLocaleString(),
+      renderCell: (item) => (
+        <div>
+          <div>{Number(item.quantity || 0).toLocaleString()}</div>
+          {item.leak > 0 ? (
+            <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              Leak {Number(item.leak).toLocaleString()} · tank {Number(item.net || 0).toLocaleString()}
+            </div>
+          ) : null}
+        </div>
+      ),
     },
     {
       key: "rate",
@@ -392,6 +407,15 @@ const handlePrintReceipt = (receipt) => {
             >
               <Printer className="h-4 w-4" strokeWidth={2.5} /> Print All
             </button>
+            {can("lpg-receipts", "create") && (
+            <button
+              type="button"
+              onClick={() => navigate("/gas-leaks/record")}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-4 py-2.5 text-sm font-medium text-rose-700 shadow-sm transition hover:bg-rose-50 dark:border-rose-900 dark:bg-gray-900 dark:text-rose-300"
+            >
+              Gas Leak
+            </button>
+            )}
             {can("lpg-receipts", "create") && (
             <button
               type="button"

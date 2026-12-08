@@ -56,9 +56,13 @@ import AddInventoryItem from '../Pages/Inventory/AddInventoryItem';
 import UpdateInventoryItem from '../Pages/Inventory/UpdateInventoryItem';
 import ViewInventoryItem from '../Pages/Inventory/ViewInventoryItem';
 import LpgReceipts from '../Pages/LPGReceipts/LpgReceipts';
+import GasLeaks from '../Pages/GasLeaks/GasLeaks';
+import RecordGasLeak from '../Pages/GasLeaks/RecordGasLeak';
 import ReceiveLpg from '../Pages/LPGReceipts/ReceiveLpg';
 import Payments from '../Pages/Payments/Payments';
 import AddPayment from '../Pages/Payments/addPayment';
+import GasReserves from '../Pages/GasReserves/GasReserves';
+import RecordGasReserve from '../Pages/GasReserves/RecordGasReserve';
 import FillingBatches from '../Pages/FillingBatches/FillingBatches';
 import CreateBatch from '../Pages/FillingBatches/CreateBatch';
 import UpdateBatch from '../Pages/FillingBatches/UpdateBatch';
@@ -137,6 +141,9 @@ function PageRouter() {
         <Route path="/inventory/edit/:id" element={<UpdateInventoryItem />} />
         <Route path="/inventory/view/:id" element={<ViewInventoryItem />} />
         <Route path="/lpg-receipts" element={<LpgReceipts />} />
+        <Route path="/gas-leaks" element={<GasLeaks />} />
+        <Route path="/gas-leaks/record" element={<RecordGasLeak />} />
+        <Route path="/gas-leaks/edit/:id" element={<RecordGasLeak mode="update" />} />
         <Route path="/lpg-receipts/receive" element={<ReceiveLpg />} />
         <Route path="/lpg-receipts/view/:id" element={<LpgReceiptDetails />} />
         <Route path="/lpg-receipts/edit/:id" element={<UpdateLpgReceipt />} />
@@ -154,6 +161,9 @@ function PageRouter() {
         <Route path="/audit-logs" element={<AuditLogs />} />
         <Route path="/server-logs" element={<ServerLogs />} />
         <Route path="/public/logs" element={<ServerLogs />} />
+        <Route path="/gas-reserves" element={<GasReserves />} />
+        <Route path="/gas-reserves/record" element={<RecordGasReserve />} />
+        <Route path="/gas-reserves/edit/:id" element={<RecordGasReserve mode="update" />} />
         <Route path="/filling-batches" element={<FillingBatches />} />
         <Route path="/filling-batches/create" element={<CreateBatch />} />
         <Route

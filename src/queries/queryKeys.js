@@ -152,6 +152,18 @@ export const queryKeys = {
   // =========================
   // LPG Receipts
   // =========================
+  gasLeaks: {
+    all: ['gas-leaks'],
+    list: (params) => ['gas-leaks', 'list', params],
+    detail: (id) => ['gas-leaks', 'detail', id],
+  },
+
+  gasReserves: {
+    all: ['gas-reserves'],
+    list: (params) => ['gas-reserves', 'list', params],
+    detail: (id) => ['gas-reserves', 'detail', id],
+  },
+
   lpgReceipts: {
     all: ['lpg-receipts'],
 

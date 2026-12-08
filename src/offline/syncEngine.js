@@ -211,6 +211,18 @@ function requestFor(operation, serverId) {
   if (operation.entity === 'fillingBatch' && operation.action === 'update') {
     return { method: 'patch', url: `/filling-batches/${serverId}` };
   }
+  if (operation.entity === 'gasReserve' && operation.action === 'create') {
+    return { method: 'post', url: '/gas-reserves' };
+  }
+  if (operation.entity === 'gasReserve' && operation.action === 'update') {
+    return { method: 'patch', url: `/gas-reserves/${serverId}` };
+  }
+  if (operation.entity === 'gasLeak' && operation.action === 'create') {
+    return { method: 'post', url: '/gas-leaks' };
+  }
+  if (operation.entity === 'gasLeak' && operation.action === 'update') {
+    return { method: 'patch', url: `/gas-leaks/${serverId}` };
+  }
   if (operation.entity === 'lpgReceipt' && operation.action === 'create') {
     return { method: 'post', url: '/lpg-receipts' };
   }
@@ -251,6 +263,10 @@ async function sendOperation(operation) {
           ? await db.fillingBatches.get(operation.localId)
           : operation.entity === 'lpgReceipt'
             ? await db.lpgReceipts.get(operation.localId)
+          : operation.entity === 'gasReserve'
+            ? await db.gasReserves.get(operation.localId)
+          : operation.entity === 'gasLeak'
+            ? await db.gasLeaks.get(operation.localId)
           : await db.payments.get(operation.localId);
   const target = requestFor(operation, row?.serverId);
   if (!target || (operation.action === 'update' && !row?.serverId)) {

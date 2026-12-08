@@ -49,6 +49,10 @@ export function presentDashboardReceipt(record, supplierName = '') {
     receiptNumber: record?.receiptNumber || '',
     receivedAt: record?.receivedAt || record?.createdAt || null,
     receivedQuantityKg: Number(record?.receivedQuantityKg) || 0,
+    leakQuantityKg: Number(record?.leakQuantityKg) || 0,
+    netQuantityKg: record?.netQuantityKg != null && record?.netQuantityKg !== ''
+      ? Number(record.netQuantityKg) || 0
+      : roundMoney((Number(record?.receivedQuantityKg) || 0) - (Number(record?.leakQuantityKg) || 0)),
     supplierId: record?.supplierId?._id || record?.supplierId || null,
     supplierName: record?.supplierName || record?.supplierId?.supplierName || supplierName || '',
     provisional: record?.provisional === true,

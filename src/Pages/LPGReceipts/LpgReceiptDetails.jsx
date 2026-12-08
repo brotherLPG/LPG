@@ -113,7 +113,7 @@ function LpgReceiptDetails() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-slate-600 dark:text-gray-400">Received Quantity</p>
               <p className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-300">{receipt.receivedQuantityKg ? `${receipt.receivedQuantityKg.toLocaleString()} KG` : "—"}</p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">Net gas received</p>
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-gray-500">Supplier invoice quantity</p>
             </div>
           </div>
         </div>
@@ -175,6 +175,12 @@ function LpgReceiptDetails() {
           <div className="flex items-center gap-2 border-b border-slate-100 dark:border-gray-800 px-4 py-3"><Truck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /><h2 className="text-base font-bold text-slate-800 dark:text-gray-100">Receiving Details</h2></div>
           <dl className="grid gap-5 p-5 sm:grid-cols-2">
             <DetailItem label="Storage Tank" value={tankName} icon={Database} />
+            <DetailItem label="Leak" value={`${Number(receipt.leakQuantityKg || 0).toLocaleString()} KG`} icon={Weight} />
+            <DetailItem
+              label="Added to Tank"
+              value={`${Number(receipt.netQuantityKg != null ? receipt.netQuantityKg : (Number(receipt.receivedQuantityKg) || 0) - (Number(receipt.leakQuantityKg) || 0)).toLocaleString()} KG`}
+              icon={Database}
+            />
             
             
             

@@ -100,6 +100,7 @@ function FillingBatchDetails() {
                                         <th className="pb-2 pr-3 font-semibold">Qty</th>
                                         <th className="pb-2 pr-3 font-semibold">Fill / Cyl</th>
                                         <th className="pb-2 pr-3 font-semibold">Residual</th>
+                                        <th className="pb-2 pr-3 font-semibold">Reserve</th>
                                         <th className="pb-2 font-semibold">LPG Used</th>
                                     </tr>
                                 </thead>
@@ -109,6 +110,7 @@ function FillingBatchDetails() {
                                         cylinderCount: batch.cylinderCount,
                                         targetFillWeightKg: batch.targetFillWeightKg,
                                         residualRecoveredKg: batch.residualRecoveredKg,
+                                        reserveGasKg: batch.reserveGasKg,
                                         actualLpgUsedKg: batch.actualLpgUsedKg,
                                     }]).map((line, index) => (
                                         <tr key={`${line.cylinderTypeId || index}`} className="border-t border-slate-100 dark:border-gray-800 text-slate-700 dark:text-gray-300">
@@ -116,6 +118,7 @@ function FillingBatchDetails() {
                                             <td className="py-2 pr-3">{Number(line.cylinderCount || 0).toLocaleString()}</td>
                                             <td className="py-2 pr-3">{Number(line.targetFillWeightKg || 0).toLocaleString()} KG</td>
                                             <td className="py-2 pr-3">{Number(line.residualRecoveredKg || 0).toLocaleString()} KG</td>
+                                            <td className="py-2 pr-3">{Number(line.reserveGasKg || 0).toLocaleString()} KG</td>
                                             <td className="py-2">{Number(line.actualLpgUsedKg || 0).toLocaleString()} KG</td>
                                         </tr>
                                     ))}
@@ -125,6 +128,7 @@ function FillingBatchDetails() {
                         <dl className="mt-4 grid gap-5 border-t border-slate-100 dark:border-gray-800 pt-4 sm:grid-cols-3">
                             <DetailItem label="Total Cylinders" value={batch.cylinderCount ? `${Number(batch.cylinderCount).toLocaleString()} Cylinders` : undefined} />
                             <DetailItem label="Residual Recovered" value={`${Number(batch.residualRecoveredKg || 0).toLocaleString()} KG`} />
+                            <DetailItem label="Reserve Gas" value={`${Number(batch.reserveGasKg || 0).toLocaleString()} KG`} />
                             <DetailItem label="Actual LPG Used" value={batch.actualLpgUsedKg != null ? `${Number(batch.actualLpgUsedKg).toLocaleString()} KG` : undefined} />
                         </dl>
                     </div>

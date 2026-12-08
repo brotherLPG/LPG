@@ -24,12 +24,13 @@ const emptyLine = (key) => ({
   cylinderCount: "",
   targetFillWeightKg: "",
   residualRecoveredKg: "",
+  reserveGasKg: "",
   actualLpgUsedKg: "",
   usageInputMode: "",
 });
 
-// Saved batches always store both numbers. A first fill is residual 0 and
-// tank usage equal to the full expected fill. That pair was not typed, so the
+// Saved batches always store the numbers. A first fill is residual 0, reserve 0,
+// and tank usage equal to the full expected fill. That set was not typed, so the
 // edit form leaves the boxes empty. The same applies when both saved numbers
 // are just the cylinder size (45.4 and 45.4 on a 2 × 45.4 fill).
 const savedLineUsage = (line) => {
@@ -42,21 +43,40 @@ const savedLineUsage = (line) => {
   const actualNum = line.actualLpgUsedKg != null && line.actualLpgUsedKg !== ""
     ? Number(line.actualLpgUsedKg)
     : null;
+  const storedReserve = line.reserveGasKg != null && line.reserveGasKg !== ""
+    ? Number(line.reserveGasKg)
+    : null;
+  const reserveNum = storedReserve != null
+    ? storedReserve
+    : (actualNum != null && residualNum != null
+      ? Math.max(0, roundKg(actualNum + residualNum - expected))
+      : 0);
   const firstFill = (residualNum == null || residualNum === 0)
+    && reserveNum === 0
     && (actualNum == null || roundKg(actualNum) === expected);
   const copiedCylinderWeight = weight > 0
     && count > 1
     && residualNum != null
     && actualNum != null
+    && reserveNum === 0
     && roundKg(residualNum) === roundKg(weight)
     && roundKg(actualNum) === roundKg(weight);
 
-  if (firstFill || copiedCylinderWeight || residualNum == null) {
-    return { residualRecoveredKg: "", actualLpgUsedKg: "", usageInputMode: "" };
+  if (firstFill || copiedCylinderWeight || (residualNum == null && reserveNum === 0)) {
+    return { residualRecoveredKg: "", reserveGasKg: "", actualLpgUsedKg: "", usageInputMode: "" };
+  }
+  if (reserveNum > 0) {
+    return {
+      residualRecoveredKg: residualNum > 0 ? String(residualNum) : "",
+      reserveGasKg: String(reserveNum),
+      actualLpgUsedKg: actualNum != null ? String(roundKg(actualNum)) : "",
+      usageInputMode: "reserve",
+    };
   }
   if (residualNum > 0) {
     return {
       residualRecoveredKg: String(residualNum),
+      reserveGasKg: "",
       actualLpgUsedKg: actualNum != null ? String(roundKg(actualNum)) : "",
       usageInputMode: "residual",
     };
@@ -64,11 +84,12 @@ const savedLineUsage = (line) => {
   if (actualNum != null && roundKg(actualNum) !== expected) {
     return {
       residualRecoveredKg: String(roundKg(Math.max(0, expected - actualNum))),
+      reserveGasKg: "",
       actualLpgUsedKg: String(roundKg(actualNum)),
       usageInputMode: "actual",
     };
   }
-  return { residualRecoveredKg: "", actualLpgUsedKg: "", usageInputMode: "" };
+  return { residualRecoveredKg: "", reserveGasKg: "", actualLpgUsedKg: "", usageInputMode: "" };
 };
 
 function CreateBatch({ mode = "create" }) {
@@ -148,6 +169,7 @@ function CreateBatch({ mode = "create" }) {
           cylinderCount: record.cylinderCount,
           targetFillWeightKg: record.targetFillWeightKg,
           residualRecoveredKg: record.residualRecoveredKg,
+          reserveGasKg: record.reserveGasKg,
           actualLpgUsedKg: record.actualLpgUsedKg,
         }];
 
@@ -162,6 +184,7 @@ function CreateBatch({ mode = "create" }) {
           cylinderCount: line.cylinderCount != null ? String(line.cylinderCount) : "",
           targetFillWeightKg: line.targetFillWeightKg != null ? String(line.targetFillWeightKg) : "",
           residualRecoveredKg: usage.residualRecoveredKg,
+          reserveGasKg: usage.reserveGasKg,
           actualLpgUsedKg: usage.actualLpgUsedKg,
           usageInputMode: usage.usageInputMode,
         };
@@ -199,19 +222,22 @@ function CreateBatch({ mode = "create" }) {
         const expected = roundKg(count * weight);
         const residual = parseKg(line.residualRecoveredKg);
         const actual = parseKg(line.actualLpgUsedKg);
+        const residualNum = residual ?? 0;
         const deducted = actual != null
           ? actual
-          : residual != null
-            ? roundKg(Math.max(0, expected - residual))
-            : expected;
+          : roundKg(Math.max(0, expected - residualNum));
         const recovered = residual != null ? residual : roundKg(Math.max(0, expected - deducted));
-        const mismatch = residual != null && actual != null && roundKg(residual + actual) !== expected;
+        const over = actual != null && roundKg(actual) > roundKg(Math.max(0, expected - residualNum)) + 0.001;
+        const mismatch = residual != null
+          && actual != null
+          && roundKg(residual + actual) !== expected;
         const type = cylinderTypes.find((item) => String(item._id) === String(line.cylinderTypeId));
         return {
           expected,
           deducted,
           recovered,
           mismatch,
+          over,
           residual,
           actual,
           typeName: type?.typeName || type?.name || "Cylinder",
@@ -229,7 +255,7 @@ function CreateBatch({ mode = "create" }) {
   const tankCapacity = Number(formOptions.tank?.capacityKg) || 0;
   const levelAfterFilling = roundKg(currentTankLevel - deductedFromTank);
   const remainingCapacity = roundKg(tankCapacity - levelAfterFilling);
-  const usageMismatch = lineCalcs.some((line) => line.mismatch);
+  const usageMismatch = lineCalcs.some((line) => line.mismatch || line.over);
   const canAddLine = cylinderTypes.length === 0 || formData.lines.length < cylinderTypes.length;
 
   const handleFieldChange = (field, value) => {
@@ -260,16 +286,22 @@ function CreateBatch({ mode = "create" }) {
           if (value === "") next.residualRecoveredKg = "";
         }
 
-        if (next.usageInputMode === "residual" && next.residualRecoveredKg !== "") {
-          const residualNum = Number(next.residualRecoveredKg);
-          if (Number.isFinite(residualNum)) {
-            next.actualLpgUsedKg = String(roundKg(Math.max(0, expected - residualNum)));
-          }
-        } else if (next.usageInputMode === "actual" && next.actualLpgUsedKg !== "") {
+        const residualNum = next.residualRecoveredKg === "" ? 0 : Number(next.residualRecoveredKg);
+        const hasResidual = next.residualRecoveredKg !== "";
+        if (next.usageInputMode === "actual" && next.actualLpgUsedKg !== "") {
           const actualNum = Number(next.actualLpgUsedKg);
-          if (Number.isFinite(actualNum)) {
-            next.residualRecoveredKg = String(roundKg(Math.max(0, expected - actualNum)));
+          if (Number.isFinite(actualNum) && actualNum <= expected + 0.001) {
+            next.residualRecoveredKg = actualNum === expected ? "" : String(roundKg(Math.max(0, expected - actualNum)));
           }
+        } else if (next.usageInputMode === "residual" && hasResidual && Number.isFinite(residualNum)) {
+          next.actualLpgUsedKg = String(roundKg(Math.max(0, expected - residualNum)));
+        } else if (
+          (field === "cylinderCount" || field === "targetFillWeightKg" || field === "cylinderTypeId")
+          && hasResidual
+          && next.usageInputMode !== "actual"
+          && Number.isFinite(residualNum)
+        ) {
+          next.actualLpgUsedKg = String(roundKg(Math.max(0, expected - residualNum)));
         }
 
         return next;
@@ -359,6 +391,10 @@ function CreateBatch({ mode = "create" }) {
         toast.error(`${calc.typeName}: residual recovered cannot be negative.`);
         return;
       }
+      if (calc.over) {
+        toast.error(`${calc.typeName}: extra gas is recorded on Reserve Gas, not on this filling batch.`);
+        return;
+      }
       if (calc.actual != null && calc.actual < 0) {
         toast.error(`${calc.typeName}: actual LPG used cannot be negative.`);
         return;
@@ -367,12 +403,12 @@ function CreateBatch({ mode = "create" }) {
         toast.error(`${calc.typeName}: residual recovered cannot exceed expected fill.`);
         return;
       }
-      if (calc.actual != null && calc.actual > calc.expected) {
-        toast.error(`${calc.typeName}: actual LPG used cannot exceed expected fill.`);
+      if (calc.deducted <= 0) {
+        toast.error(`${calc.typeName}: actual LPG used must be greater than 0.`);
         return;
       }
       if (calc.mismatch) {
-        toast.error(`${calc.typeName}: residual + tank usage must equal ${calc.expected} KG.`);
+        toast.error(`${calc.typeName}: leftover + tank usage must equal the expected fill.`);
         return;
       }
     }
@@ -392,14 +428,13 @@ function CreateBatch({ mode = "create" }) {
           targetFillWeightKg: Number(line.targetFillWeightKg) || 0,
         };
 
-        if (line.usageInputMode === "actual" && actualLpgUsedKg != null) {
-          item.actualLpgUsedKg = actualLpgUsedKg;
-        } else if (line.usageInputMode === "residual" && residualKg != null) {
-          item.residualRecoveredKg = residualKg;
+        if (residualKg != null || actualLpgUsedKg != null) {
+          item.residualRecoveredKg = residualKg ?? 0;
+          item.reserveGasKg = 0;
+          if (actualLpgUsedKg != null) item.actualLpgUsedKg = actualLpgUsedKg;
         } else if (isUpdateMode) {
-          // An empty edit must clear a previously saved leftover.
-          // Omitting both fields makes the API keep the old numbers.
           item.residualRecoveredKg = 0;
+          item.reserveGasKg = 0;
         }
 
         return item;
@@ -458,8 +493,8 @@ function CreateBatch({ mode = "create" }) {
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-gray-400">
           {isUpdateMode
-            ? "Update the batch. One run can include several cylinder types, such as 11.8 KG and 15 KG."
-            : "One filling run can include several cylinder types, such as 11.8 KG and 15 KG."}
+            ? "Update the batch. One run can include several cylinder types, such as 11.8 KG and 15 KG. Extra reserve gas is recorded on its own page."
+            : "One filling run can include several cylinder types, such as 11.8 KG and 15 KG. Extra reserve gas is recorded on its own page."}
         </p>
       </div>
 
@@ -701,7 +736,7 @@ function CreateBatch({ mode = "create" }) {
                           step="any"
                           value={line.actualLpgUsedKg}
                           onChange={(e) => handleLineChange(line.key, "actualLpgUsedKg", e.target.value)}
-                          placeholder="Auto from residual, or enter tank usage"
+                          placeholder="Auto from residual and reserve"
                           className="w-full rounded-md border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2.5 text-sm text-slate-900 dark:text-gray-100 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                         />
                       </div>
@@ -709,8 +744,8 @@ function CreateBatch({ mode = "create" }) {
 
                     <p className="mt-3 text-xs text-slate-500 dark:text-gray-400">
                       Expected for this type: {calc?.count?.toLocaleString() || 0} × {calc?.weight?.toLocaleString() || 0} KG = {calc?.expected?.toLocaleString() || 0} KG.
-                      Tank usage for this type: {calc?.deducted?.toLocaleString() || 0} KG.
-                      {" "}Leave both boxes empty when there is no leftover. The cylinder size is not copied into them.
+                      Tank usage = expected − leftover: {calc?.deducted?.toLocaleString() || 0} KG.
+                      {" "}Leave the leftover empty on a first fill. Extra reserve gas has its own page.
                     </p>
                   </div>
                 );
@@ -832,7 +867,7 @@ function CreateBatch({ mode = "create" }) {
             {usageMismatch ? (
               <div className="mt-5 rounded-lg border border-rose-100 dark:border-rose-900 bg-rose-50 dark:bg-rose-950 p-3">
                 <p className="text-xs leading-relaxed text-rose-700 dark:text-rose-600">
-                  For each cylinder type, residual + tank usage must equal that type&apos;s expected fill.
+                  Extra gas is not entered on this batch. Use Reserve Gas for kilograms above the expected fill. Leftover + tank usage must equal the expected fill.
                 </p>
               </div>
             ) : (
