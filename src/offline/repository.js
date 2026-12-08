@@ -2776,7 +2776,7 @@ async function pendingReserveKg(ignoreLocalId) {
 
 async function pendingTankDrawKg() {
   const { kg } = await pendingFillEffect();
-  return roundMoney(kg - await pendingReceiptKg() + await pendingLeakKg() + await pendingReserveKg());
+  return roundMoney(kg - await pendingReceiptKg() + await pendingLeakKg() - await pendingReserveKg());
 }
 
 async function tankSnapshot() {
@@ -2836,7 +2836,7 @@ async function assertReceiptTank(record, ignoreLocalId) {
     if (row.localId === ignoreLocalId || row.syncStatus === 'synced') return sum;
     return sum + receiptGasKg(rowRecord(row));
   }, 0);
-  const next = current - reservedFill + reservedReceipt - await pendingLeakKg() - await pendingReserveKg() + receiptGasKg(record);
+  const next = current - reservedFill + reservedReceipt - await pendingLeakKg() + await pendingReserveKg() + receiptGasKg(record);
   if (next > Number(capacity) + 0.001) {
     throw offlineReject('The storage tank does not have room for this delivery.');
   }
@@ -2988,7 +2988,7 @@ async function assertGasLeakTank(kg, ignoreLocalId) {
     if (saved.batchStatus === 'pending') return sum;
     return sum + (Number(saved.actualLpgUsedKg) || 0);
   }, 0);
-  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg(ignoreLocalId) - await pendingReserveKg());
+  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg(ignoreLocalId) + await pendingReserveKg());
   if (kg > available + 0.001) throw offlineReject('Leak quantity is greater than the gas still in the tank.');
 }
 
@@ -3072,15 +3072,17 @@ function assertGasReservePayload(payload) {
 
 async function assertGasReserveTank(kg, ignoreLocalId) {
   const current = await plantTankQuantity();
-  if (current == null) return;
+  const tank = await tankSnapshot();
+  const capacity = tank?.capacityKg;
+  if (current == null || capacity == null) return;
   const reserved = (await allFillingBatches()).reduce((sum, row) => {
     if (row.syncStatus === 'synced') return sum;
     const saved = rowRecord(row);
     if (saved.batchStatus === 'pending') return sum;
     return sum + (Number(saved.actualLpgUsedKg) || 0);
   }, 0);
-  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() - await pendingReserveKg(ignoreLocalId));
-  if (kg > available + 0.001) throw offlineReject('Reserve quantity is greater than the gas still in the tank.');
+  const next = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() + await pendingReserveKg(ignoreLocalId) + kg);
+  if (next > Number(capacity) + 0.001) throw offlineReject('The storage tank does not have room for this reserve gas.');
 }
 
 async function buildGasReserveRecord(payload, localId, previous = {}) {
@@ -4488,7 +4490,7 @@ async function assertFillingTank(record, ignoreLocalId) {
     if (saved.batchStatus === 'pending') return sum;
     return sum + (Number(saved.actualLpgUsedKg) || 0);
   }, 0);
-  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() - await pendingReserveKg());
+  const available = roundMoney(current - reserved + await pendingReceiptKg() - await pendingLeakKg() + await pendingReserveKg());
   if ((Number(record.actualLpgUsedKg) || 0) > available + 0.001) {
     throw offlineReject('The storage tank does not have enough gas for this batch.');
   }
@@ -6798,7 +6800,7 @@ export async function applyServerResult(localId, entity, serverRecord) {
   if (entity === 'fillingBatch') await patchInventoryForFill(fillBefore, serverRecord);
   if (entity === 'lpgReceipt') await patchTankKg(receiptBeforeKg - receiptGasKg(serverRecord));
   if (entity === 'gasLeak') await patchTankKg((Number(serverRecord.leakQuantityKg) || 0) - leakBeforeKg);
-  if (entity === 'gasReserve') await patchTankKg((Number(serverRecord.reserveQuantityKg) || 0) - reserveBeforeKg);
+  if (entity === 'gasReserve') await patchTankKg(reserveBeforeKg - (Number(serverRecord.reserveQuantityKg) || 0));
   if (entity === 'asset' || entity === 'expense' || entity === 'maintenance') {
     const before = existing.moneyBaseline || null;
     const previous = postedMoney(before, entity);

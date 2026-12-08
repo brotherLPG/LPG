@@ -37,7 +37,7 @@ function GasReserves() {
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-gray-100">Reserve Gas</h1>
           <p className="text-sm text-slate-500 dark:text-gray-400">
-            Extra gas taken from the tank. This is separate from a filling batch and separate from a gas leak.
+            Extra gas added into the tank. A gas leak removes gas. Reserve gas adds gas.
           </p>
         </div>
         {can("filling-batches", "create") ? (

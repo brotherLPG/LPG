@@ -43,9 +43,10 @@ function RecordGasReserve({ mode = "create" }) {
   }, [existing]);
 
   const tankKg = Number(tankData?.data?.currentQuantityKg) || 0;
+  const capacityKg = Number(tankData?.data?.capacityKg) || 0;
   const previousKg = isUpdate ? Number(existing?.data?.reserveQuantityKg) || 0 : 0;
-  const availableKg = tankKg + previousKg;
   const reserveKg = Number(quantity) || 0;
+  const tankAfter = tankKg - previousKg + reserveKg;
   const quoteParams = {
     reservedAt: reserveDate ? new Date(`${reserveDate}T12:00:00`).toISOString() : "",
     reserveQuantityKg: reserveKg,
@@ -65,7 +66,7 @@ function RecordGasReserve({ mode = "create" }) {
     event.preventDefault();
     let hasError = false;
     if (!reserveDate || reserveDate > todayInput()) {
-      setDateError("Use the day the extra gas was taken. A future date is not allowed.");
+      setDateError("Use the day the extra gas was added. A future date is not allowed.");
       hasError = true;
     } else {
       setDateError("");
@@ -73,8 +74,8 @@ function RecordGasReserve({ mode = "create" }) {
     if (!(reserveKg > 0)) {
       setQuantityError("Reserve quantity must be greater than 0");
       hasError = true;
-    } else if (reserveKg > availableKg + 0.001) {
-      setQuantityError("Reserve quantity is greater than the gas still in the tank");
+    } else if (capacityKg > 0 && tankAfter > capacityKg + 0.001) {
+      setQuantityError("Reserve quantity is greater than the space left in the tank");
       hasError = true;
     } else {
       setQuantityError("");
@@ -90,10 +91,10 @@ function RecordGasReserve({ mode = "create" }) {
     try {
       if (isUpdate) {
         await updateMutation.mutateAsync({ id, data: payload });
-        toast.success("Reserve gas updated. The tank now uses this quantity.");
+        toast.success("Reserve gas updated. The tank now includes this quantity.");
       } else {
         await createMutation.mutateAsync(payload);
-        toast.success("Reserve gas recorded. The tank has been reduced.");
+        toast.success("Reserve gas recorded. The tank has been increased.");
       }
       navigate("/gas-reserves");
     } catch (err) {
@@ -120,7 +121,7 @@ function RecordGasReserve({ mode = "create" }) {
           {isUpdate ? "Edit reserve gas" : "Record reserve gas"}
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-gray-400">
-          Extra kilograms taken from the tank. This is not a filling batch and it is not a gas leak. The supplier bill does not change.
+          Extra kilograms added into the tank. This increases the tank. A gas leak is the opposite: it decreases the tank. The supplier bill does not change.
         </p>
       </div>
 
@@ -159,7 +160,7 @@ function RecordGasReserve({ mode = "create" }) {
                   setQuantity(event.target.value);
                   setQuantityError("");
                 }}
-                placeholder="Extra kilograms taken from the tank"
+                placeholder="Extra kilograms added to the tank"
                 className={`w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:ring-2 dark:bg-gray-900 dark:text-gray-100 ${
                   quantityError ? "border-rose-400 focus:border-rose-500" : "border-slate-200 focus:border-amber-500 dark:border-gray-700"
                 }`}
@@ -172,7 +173,7 @@ function RecordGasReserve({ mode = "create" }) {
                 rows="3"
                 value={remarks}
                 onChange={(event) => setRemarks(event.target.value)}
-                placeholder="Where the extra gas was used"
+                placeholder="Where the extra gas came from"
                 className="w-full resize-none rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               />
             </div>
@@ -200,12 +201,12 @@ function RecordGasReserve({ mode = "create" }) {
                 <span className="font-bold text-amber-800 dark:text-amber-300">Rs {formatRs(valueAmount)}</span>
               </div>
               <p className="text-xs text-slate-500 dark:text-gray-400">
-                Same purchase price used for profit. Saving this reserve reduces the tank and profit by this value.
+                This adds gas at the purchase price. A leak removes gas and reduces profit. Reserve gas does not.
               </p>
               <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-gray-700">
                 <span className="font-semibold text-slate-700 dark:text-gray-300">Tank after save</span>
                 <span className="text-xl font-extrabold text-amber-800 dark:text-amber-300">
-                  {Math.max(0, availableKg - reserveKg).toLocaleString()} KG
+                  {Math.max(0, tankAfter).toLocaleString()} KG
                 </span>
               </div>
             </div>
