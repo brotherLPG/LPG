@@ -5,6 +5,7 @@ import {
   getSyncSummary,
   retryOperation,
 } from '../offline/repository';
+import { getOfflineReadiness } from '../offline/readiness';
 import { subscribeSync } from '../offline/status';
 import { syncNow } from '../offline/syncEngine';
 
@@ -18,6 +19,47 @@ function formatTime(value) {
   });
 }
 
+function readinessText(readiness) {
+  if (!readiness) return 'Checking offline use';
+  if (readiness.ready) return 'Ready for offline use';
+  if (!readiness.registered) return 'Offline use not ready: service worker is not registered';
+  if (!readiness.activated) return 'Offline use not ready: service worker is not active';
+  if (!readiness.controlled) return 'Offline use not ready: this page is not controlled yet';
+  if (!readiness.assetsCached) return 'Offline use not ready: application files are still caching';
+  if (!readiness.indexedDbReady) return 'Offline use not ready: plant data is not on this computer yet';
+  if (!readiness.initialSyncCompleted) return 'Offline use not ready: waiting for the first synchronization';
+  return 'Offline use not ready';
+}
+
+function useOfflineReadiness() {
+  const [readiness, setReadiness] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      getOfflineReadiness().then((next) => {
+        if (alive) setReadiness(next);
+      });
+    };
+    load();
+    const unsubscribe = subscribeSync(load);
+    window.addEventListener('online', load);
+    window.addEventListener('offline', load);
+    window.addEventListener('brother-lpg-sw-change', load);
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      unsubscribe();
+      window.removeEventListener('online', load);
+      window.removeEventListener('offline', load);
+      window.removeEventListener('brother-lpg-sw-change', load);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return readiness;
+}
+
 function labelFor(summary) {
   if (summary.authRequired) return 'Authentication required';
   if (!summary.online) return 'Offline';
@@ -29,6 +71,7 @@ function labelFor(summary) {
 
 export function SyncStatus() {
   const [summary, setSummary] = useState(null);
+  const readiness = useOfflineReadiness();
 
   useEffect(() => {
     let alive = true;
@@ -66,6 +109,9 @@ export function SyncStatus() {
           <span>{summary.pending} pending</span>
           <span>{summary.synced} synchronized</span>
           <span>Last sync {formatTime(summary.lastSyncAt)}</span>
+          <span className={readiness?.ready ? 'font-semibold text-emerald-700' : ''}>
+            {readinessText(readiness)}
+          </span>
         </div>
         <div className="flex gap-2">
           <button
@@ -113,6 +159,7 @@ export function SyncStatus() {
 
 export function SyncBadge() {
   const [summary, setSummary] = useState(null);
+  const readiness = useOfflineReadiness();
 
   useEffect(() => {
     let alive = true;
@@ -122,7 +169,15 @@ export function SyncBadge() {
       });
     };
     load();
-    return subscribeSync(load);
+    const unsubscribe = subscribeSync(load);
+    window.addEventListener('online', load);
+    window.addEventListener('offline', load);
+    return () => {
+      alive = false;
+      unsubscribe();
+      window.removeEventListener('online', load);
+      window.removeEventListener('offline', load);
+    };
   }, []);
 
   if (!summary) return null;
@@ -133,9 +188,10 @@ export function SyncBadge() {
       : summary.failed.length
         ? 'Sync needs attention'
         : '';
-  if (!text) return null;
+  const parts = [readiness?.ready ? 'Ready for offline use' : '', text].filter(Boolean);
+  if (!parts.length) return null;
 
   return (
-    <p className="mt-1 text-[11px] font-medium text-white/70">{text}</p>
+    <p className="mt-1 text-[11px] font-medium text-white/70">{parts.join(' · ')}</p>
   );
 }

@@ -10,6 +10,7 @@ import { PermissionProvider } from './contexts/PermissionContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import api from './api/axios';
 import { installOffline } from './offline/httpOffline';
+import { registerServiceWorker } from './pwa/registerServiceWorker';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,6 +31,7 @@ const queryClient = new QueryClient({
 });
 
 installOffline(api);
+registerServiceWorker();
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

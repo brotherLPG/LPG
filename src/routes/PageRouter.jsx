@@ -1,93 +1,93 @@
-
-// import React from 'react'
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from "react-router-dom";
-import Dashboard from '../Pages/Dashboard/Dashboard';
-import Events from '../Pages/Events/Events';
-import Reports from '../Pages/Reports/Reports';
-import Summary from '../Pages/Reports/Summary';
-import Settings from '../Pages/Settings/Settings';
-import Login from '../Pages/Login/Login';
-import Cylinders from '../Pages/Cylinders/Cylinders';
-import Registration from '../Pages/Registration/Registration';
-import Sales from '../Pages/SaleReturnSale/Sales/Sales';
-import AddSales from '../Pages/SaleReturnSale/Sales/AddSales';
-import UpdateSales from '../Pages/SaleReturnSale/Sales/UpdateSales';
-import ViewSales from '../Pages/SaleReturnSale/Sales/ViewSales';
-import CreateReturn from '../Pages/SaleReturnSale/ReturnSales/CreateReturn';
-import Invoices from '../Pages/Invoices/Invoices';
-import Accounting from '../Pages/Accounting/Accounting';
-import AddAccount from '../Pages/Accounting/AddAccount';
-import UpdateAccount from '../Pages/Accounting/UpdateAccount';
-import ViewAccount from '../Pages/Accounting/ViewAccount';
-import AccountDetails from '../Pages/Accounting/AccountDetails';
-import Branches from '../Pages/Branches/Branches';
-import Notifications from '../Pages/Notifications/Notifications';
-import UsersRoles from '../Pages/UsersRoles/UsersRoles';
-import RolePermissions from '../Pages/UsersRoles/RolePermissions';
-import AddUser from '../Pages/UsersRoles/AddUser';
-import AddRole from '../Pages/UsersRoles/AddRole';
-import UpdateRole from '../Pages/UsersRoles/UpdateRole';
-import UpdateUser from '../Pages/UsersRoles/UpdateUser';
-import UserDetails from '../Pages/UsersRoles/UserDetails';
-import RoleDetails from '../Pages/UsersRoles/RoleDetails';
-import Customers from '../Pages/Customers/Customers';
-import AddCustomers from '../Pages/Customers/addCustomers';
-import UpdateCustomer from '../Pages/Customers/updateCustomer';
-import CustomerDetails from '../Pages/Customers/CustomerDetails';
-import Suppliers from '../Pages/Suppliers/Suppliers';
-import CylinderTypes from '../Pages/Cylinders/CylinderTypes';
-import Employees from '../Pages/Employees/Employees';
-import AuditLogs from '../Pages/AuditLogs/AuditLogs';
-import ServerLogs from '../Pages/ServerLogs/ServerLogs';
-import StorageTanks from '../Pages/StorageTanks/StorageTanks';
-import Expenses from '../Pages/Expenses/Expenses';
-import AddExpenses from '../Pages/Expenses/addExpenses';
-import UpdateExpenses from '../Pages/Expenses/UpdateExpenses';
-import ViewExpense from '../Pages/Expenses/ViewExpense';
-import AddEmployee from '../Pages/Employees/addEmployee';
-import UpdateEmployee from '../Pages/Employees/updateEmployee';
-import EmployeeDetails from '../Pages/Employees/EmployeeDetails';
-import AddSupplier from '../Pages/Suppliers/addSupplier';
-import AddCylinderType from '../Pages/Cylinders/addCylinderType';
-import UpdateCylinderType from '../Pages/Cylinders/updateCylinderType';
-import ViewCylinderType from '../Pages/Cylinders/ViewCylinderType';
-import Inventory from '../Pages/Inventory/inventory';
-import AddInventoryItem from '../Pages/Inventory/AddInventoryItem';
-import UpdateInventoryItem from '../Pages/Inventory/UpdateInventoryItem';
-import ViewInventoryItem from '../Pages/Inventory/ViewInventoryItem';
-import LpgReceipts from '../Pages/LPGReceipts/LpgReceipts';
-import GasLeaks from '../Pages/GasLeaks/GasLeaks';
-import RecordGasLeak from '../Pages/GasLeaks/RecordGasLeak';
-import ReceiveLpg from '../Pages/LPGReceipts/ReceiveLpg';
-import Payments from '../Pages/Payments/Payments';
-import AddPayment from '../Pages/Payments/addPayment';
-import GasReserves from '../Pages/GasReserves/GasReserves';
-import RecordGasReserve from '../Pages/GasReserves/RecordGasReserve';
-import FillingBatches from '../Pages/FillingBatches/FillingBatches';
-import CreateBatch from '../Pages/FillingBatches/CreateBatch';
-import UpdateBatch from '../Pages/FillingBatches/UpdateBatch';
-import FillingBatchDetails from '../Pages/FillingBatches/FillingBatchDetails';
+const Dashboard = lazy(() => import('../Pages/Dashboard/Dashboard'));
+const Events = lazy(() => import('../Pages/Events/Events'));
+const Reports = lazy(() => import('../Pages/Reports/Reports'));
+const Summary = lazy(() => import('../Pages/Reports/Summary'));
+const Settings = lazy(() => import('../Pages/Settings/Settings'));
+const Login = lazy(() => import('../Pages/Login/Login'));
+const Cylinders = lazy(() => import('../Pages/Cylinders/Cylinders'));
+const Registration = lazy(() => import('../Pages/Registration/Registration'));
+const Sales = lazy(() => import('../Pages/SaleReturnSale/Sales/Sales'));
+const AddSales = lazy(() => import('../Pages/SaleReturnSale/Sales/AddSales'));
+const UpdateSales = lazy(() => import('../Pages/SaleReturnSale/Sales/UpdateSales'));
+const ViewSales = lazy(() => import('../Pages/SaleReturnSale/Sales/ViewSales'));
+const CreateReturn = lazy(() => import('../Pages/SaleReturnSale/ReturnSales/CreateReturn'));
+const Invoices = lazy(() => import('../Pages/Invoices/Invoices'));
+const Accounting = lazy(() => import('../Pages/Accounting/Accounting'));
+const AddAccount = lazy(() => import('../Pages/Accounting/AddAccount'));
+const UpdateAccount = lazy(() => import('../Pages/Accounting/UpdateAccount'));
+const ViewAccount = lazy(() => import('../Pages/Accounting/ViewAccount'));
+const AccountDetails = lazy(() => import('../Pages/Accounting/AccountDetails'));
+const Branches = lazy(() => import('../Pages/Branches/Branches'));
+const Notifications = lazy(() => import('../Pages/Notifications/Notifications'));
+const UsersRoles = lazy(() => import('../Pages/UsersRoles/UsersRoles'));
+const RolePermissions = lazy(() => import('../Pages/UsersRoles/RolePermissions'));
+const AddUser = lazy(() => import('../Pages/UsersRoles/AddUser'));
+const AddRole = lazy(() => import('../Pages/UsersRoles/AddRole'));
+const UpdateRole = lazy(() => import('../Pages/UsersRoles/UpdateRole'));
+const UpdateUser = lazy(() => import('../Pages/UsersRoles/UpdateUser'));
+const UserDetails = lazy(() => import('../Pages/UsersRoles/UserDetails'));
+const RoleDetails = lazy(() => import('../Pages/UsersRoles/RoleDetails'));
+const Customers = lazy(() => import('../Pages/Customers/Customers'));
+const AddCustomers = lazy(() => import('../Pages/Customers/addCustomers'));
+const UpdateCustomer = lazy(() => import('../Pages/Customers/updateCustomer'));
+const CustomerDetails = lazy(() => import('../Pages/Customers/CustomerDetails'));
+const Suppliers = lazy(() => import('../Pages/Suppliers/Suppliers'));
+const CylinderTypes = lazy(() => import('../Pages/Cylinders/CylinderTypes'));
+const Employees = lazy(() => import('../Pages/Employees/Employees'));
+const AuditLogs = lazy(() => import('../Pages/AuditLogs/AuditLogs'));
+const ServerLogs = lazy(() => import('../Pages/ServerLogs/ServerLogs'));
+const StorageTanks = lazy(() => import('../Pages/StorageTanks/StorageTanks'));
+const Expenses = lazy(() => import('../Pages/Expenses/Expenses'));
+const AddExpenses = lazy(() => import('../Pages/Expenses/addExpenses'));
+const UpdateExpenses = lazy(() => import('../Pages/Expenses/UpdateExpenses'));
+const ViewExpense = lazy(() => import('../Pages/Expenses/ViewExpense'));
+const AddEmployee = lazy(() => import('../Pages/Employees/addEmployee'));
+const UpdateEmployee = lazy(() => import('../Pages/Employees/updateEmployee'));
+const EmployeeDetails = lazy(() => import('../Pages/Employees/EmployeeDetails'));
+const AddSupplier = lazy(() => import('../Pages/Suppliers/addSupplier'));
+const AddCylinderType = lazy(() => import('../Pages/Cylinders/addCylinderType'));
+const UpdateCylinderType = lazy(() => import('../Pages/Cylinders/updateCylinderType'));
+const ViewCylinderType = lazy(() => import('../Pages/Cylinders/ViewCylinderType'));
+const Inventory = lazy(() => import('../Pages/Inventory/inventory'));
+const AddInventoryItem = lazy(() => import('../Pages/Inventory/AddInventoryItem'));
+const UpdateInventoryItem = lazy(() => import('../Pages/Inventory/UpdateInventoryItem'));
+const ViewInventoryItem = lazy(() => import('../Pages/Inventory/ViewInventoryItem'));
+const LpgReceipts = lazy(() => import('../Pages/LPGReceipts/LpgReceipts'));
+const GasLeaks = lazy(() => import('../Pages/GasLeaks/GasLeaks'));
+const RecordGasLeak = lazy(() => import('../Pages/GasLeaks/RecordGasLeak'));
+const ReceiveLpg = lazy(() => import('../Pages/LPGReceipts/ReceiveLpg'));
+const Payments = lazy(() => import('../Pages/Payments/Payments'));
+const AddPayment = lazy(() => import('../Pages/Payments/addPayment'));
+const GasReserves = lazy(() => import('../Pages/GasReserves/GasReserves'));
+const RecordGasReserve = lazy(() => import('../Pages/GasReserves/RecordGasReserve'));
+const FillingBatches = lazy(() => import('../Pages/FillingBatches/FillingBatches'));
+const CreateBatch = lazy(() => import('../Pages/FillingBatches/CreateBatch'));
+const UpdateBatch = lazy(() => import('../Pages/FillingBatches/UpdateBatch'));
+const FillingBatchDetails = lazy(() => import('../Pages/FillingBatches/FillingBatchDetails'));
 // import MaintenanceAssets from '../Pages/MaintenanceAssets/MaintenanceAssets';``
-import LogMaintenance from '../Pages/MaintenanceAssets/LogMaintenance';
+const LogMaintenance = lazy(() => import('../Pages/MaintenanceAssets/LogMaintenance'));
 // import MaintenanceRecords from '../Pages/MaintenanceAssets/MaintenanceRecords';
-import AddMaintenanceRecord from '../Pages/MaintenanceAssets/AddMaintenanceRecord';
-import UpdateMaintenanceRecord from '../Pages/MaintenanceAssets/UpdateMaintenanceRecord';
-import ViewMaintenanceRecord from '../Pages/MaintenanceAssets/ViewMaintenanceRecord';
-import UpdateSupplier from '../Pages/Suppliers/updateSupplier';
-import SupplierDetails from '../Pages/Suppliers/SupplierDetails';
-import UpdateLpgReceipt from '../Pages/LPGReceipts/updateLpgReceipt';
-import LpgReceiptDetails from '../Pages/LPGReceipts/LpgReceiptDetails';
+const AddMaintenanceRecord = lazy(() => import('../Pages/MaintenanceAssets/AddMaintenanceRecord'));
+const UpdateMaintenanceRecord = lazy(() => import('../Pages/MaintenanceAssets/UpdateMaintenanceRecord'));
+const ViewMaintenanceRecord = lazy(() => import('../Pages/MaintenanceAssets/ViewMaintenanceRecord'));
+const UpdateSupplier = lazy(() => import('../Pages/Suppliers/updateSupplier'));
+const SupplierDetails = lazy(() => import('../Pages/Suppliers/SupplierDetails'));
+const UpdateLpgReceipt = lazy(() => import('../Pages/LPGReceipts/updateLpgReceipt'));
+const LpgReceiptDetails = lazy(() => import('../Pages/LPGReceipts/LpgReceiptDetails'));
 // import Assets from '../Pages/Assets/Assets';
-import AddAsset from '../Pages/Assets/AddAsset';
-import UpdateAsset from '../Pages/Assets/UpdateAsset';
-import ViewAsset from '../Pages/Assets/ViewAsset';
-import AssetsTab from '../Pages/Assets/AssetsTab';
-import PaymentDetails from '../Pages/Payments/PaymentDetails';
+const AddAsset = lazy(() => import('../Pages/Assets/AddAsset'));
+const UpdateAsset = lazy(() => import('../Pages/Assets/UpdateAsset'));
+const ViewAsset = lazy(() => import('../Pages/Assets/ViewAsset'));
+const AssetsTab = lazy(() => import('../Pages/Assets/AssetsTab'));
+const PaymentDetails = lazy(() => import('../Pages/Payments/PaymentDetails'));
 
 function PageRouter() {
   // Router container
   return (
     <div className="flex-1 overflow-y-auto pb-44">
+      <Suspense fallback={<div className="flex min-h-[40vh] w-full items-center justify-center"><p className="text-sm text-slate-500">Loading page...</p></div>}>
       <Routes>
         {/* Public Route */}
         <Route path="/" element={<Login />} />
@@ -192,6 +192,7 @@ function PageRouter() {
         <Route path="/assets/edit/:id" element={<UpdateAsset />} />
         <Route path="/assets/view/:id" element={<ViewAsset />} />
       </Routes>
+      </Suspense>
     </div>
   );
 }
