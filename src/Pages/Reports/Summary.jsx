@@ -147,18 +147,25 @@ function Summary() {
     return years;
   }, [draft.year]);
 
-  const applyFilters = () => {
-    if (draft.preset === "custom" && (!draft.from || !draft.to)) {
-      setFilterError("Choose both dates for a custom range.");
+  const commitFilters = (next) => {
+    if (next.preset === "custom" && (!next.from || !next.to)) {
+      setDraft(next);
+      setFilterError(next.from || next.to ? "Choose both dates for a custom range." : "");
       return;
     }
-    if (draft.preset === "custom" && draft.from > draft.to) {
+    if (next.preset === "custom" && next.from > next.to) {
+      setDraft(next);
       setFilterError("The end date is before the start date.");
       return;
     }
     setFilterError("");
+    setDraft(next);
     setDrill(null);
-    setSearchParams(toSearchParams(draft));
+    setSearchParams(toSearchParams(next));
+  };
+
+  const applyFilters = () => {
+    commitFilters(draft);
   };
 
   const resetFilters = () => {
@@ -278,12 +285,14 @@ function Summary() {
               <button
                 key={preset.id}
                 type="button"
-                onClick={() => setDraft((current) => ({
-                  ...current,
+                onClick={() => commitFilters({
+                  ...draft,
                   preset: preset.id,
-                  month: preset.id === "month" ? "" : current.month,
-                  year: preset.id === "year" ? "" : current.year,
-                }))}
+                  month: "",
+                  year: "",
+                  from: "",
+                  to: "",
+                })}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
                   draft.preset === preset.id && !(preset.id === "month" && draft.month) && !(preset.id === "year" && draft.year)
                     ? "bg-[#2563EB] text-white"
@@ -300,7 +309,14 @@ function Summary() {
               <input
                 type="month"
                 value={draft.month}
-                onChange={(event) => setDraft((current) => ({ ...current, preset: "month", month: event.target.value }))}
+                onChange={(event) => commitFilters({
+                  ...draft,
+                  preset: "month",
+                  month: event.target.value,
+                  year: "",
+                  from: "",
+                  to: "",
+                })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               />
             </label>
@@ -308,7 +324,14 @@ function Summary() {
               Full year
               <select
                 value={draft.preset === "year" ? draft.year : ""}
-                onChange={(event) => setDraft((current) => ({ ...current, preset: "year", year: event.target.value }))}
+                onChange={(event) => commitFilters({
+                  ...draft,
+                  preset: "year",
+                  year: event.target.value,
+                  month: "",
+                  from: "",
+                  to: "",
+                })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               >
                 <option value="">This year</option>
@@ -320,7 +343,7 @@ function Summary() {
               <input
                 type="date"
                 value={draft.from}
-                onChange={(event) => setDraft((current) => ({ ...current, preset: "custom", from: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, preset: "custom", from: event.target.value, month: "", year: "" })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               />
             </label>
@@ -329,7 +352,7 @@ function Summary() {
               <input
                 type="date"
                 value={draft.to}
-                onChange={(event) => setDraft((current) => ({ ...current, preset: "custom", to: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, preset: "custom", to: event.target.value, month: "", year: "" })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               />
             </label>
@@ -339,7 +362,7 @@ function Summary() {
                 <SearchableCustomerSelect
                   customers={customers}
                   value={draft.customerId}
-                  onChange={(customer) => setDraft((current) => ({ ...current, customerId: customer?._id ? String(customer._id) : "" }))}
+                  onChange={(customer) => commitFilters({ ...draft, customerId: customer?._id ? String(customer._id) : "" })}
                   placeholder="All customers"
                 />
               </div>
@@ -354,7 +377,7 @@ function Summary() {
               Warehouse
               <select
                 value={draft.storageTankId}
-                onChange={(event) => setDraft((current) => ({ ...current, storageTankId: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, storageTankId: event.target.value })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               >
                 <option value="">All storage tanks</option>
@@ -367,7 +390,7 @@ function Summary() {
               Cylinder type
               <select
                 value={draft.cylinderTypeId}
-                onChange={(event) => setDraft((current) => ({ ...current, cylinderTypeId: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, cylinderTypeId: event.target.value })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               >
                 <option value="">All cylinder types</option>
@@ -382,7 +405,7 @@ function Summary() {
               Comparison
               <select
                 value={draft.compare}
-                onChange={(event) => setDraft((current) => ({ ...current, compare: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, compare: event.target.value })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               >
                 <option value="previous">Previous period</option>
@@ -394,7 +417,7 @@ function Summary() {
               Chart grouping
               <select
                 value={draft.groupBy}
-                onChange={(event) => setDraft((current) => ({ ...current, groupBy: event.target.value }))}
+                onChange={(event) => commitFilters({ ...draft, groupBy: event.target.value })}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
               >
                 <option value="auto">Automatic</option>
@@ -408,6 +431,9 @@ function Summary() {
             <button type="button" onClick={applyFilters} className="rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white">Apply</button>
             <button type="button" onClick={resetFilters} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 dark:border-gray-700 dark:text-gray-300">Reset</button>
             {filterError ? <p className="text-sm text-red-600">{filterError}</p> : null}
+            {summaryQuery.isFetching ? (
+              <p className="text-sm font-medium text-blue-600">Updating from the latest filter…</p>
+            ) : null}
             {summaryQuery.isError ? (
               <p className="text-sm text-red-600">{summaryQuery.error?.response?.data?.message || "The latest filters could not be loaded."}</p>
             ) : null}
@@ -420,7 +446,7 @@ function Summary() {
           </p>
         ) : null}
 
-        <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className={`mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 ${summaryQuery.isFetching ? "opacity-60" : ""}`}>
           {cards.map((card) => {
             const metric = kpis[card.metricKey] || {};
             const Icon = card.icon;
