@@ -8,6 +8,14 @@ import {
   serveWrite,
 } from './repository';
 import { startSyncLoop, syncNow } from './syncEngine';
+import { endBrowserSession } from './session';
+
+const PUBLIC_PATHS = ['/', '/registration', '/public/logs'];
+
+function isCredentialRequest(config) {
+  const path = String(config?.url || '').split('?')[0];
+  return path.endsWith('/auth/login') || path.endsWith('/auth/refresh');
+}
 
 let installed = false;
 let refreshPromise = null;
@@ -78,7 +86,7 @@ export function installOffline(api) {
   installed = true;
 
   api.interceptors.request.use(async (config) => {
-    if (config.skipOffline) return config;
+    if (config.skipOffline || config.authCheck) return config;
     const params = config.params || {};
     const localParty = isPartyBalanceRequest(config)
       && (isLocalPartyId(params.customerId) || isLocalPartyId(params.supplierId));
@@ -105,7 +113,14 @@ export function installOffline(api) {
     async (error) => {
       const config = error.config;
       const status = error.response?.status;
-      if (status === 401 && config && !config.skipOffline && !config._retry && navigator.onLine) {
+      if (
+        status === 401 &&
+        config &&
+        !config.skipOffline &&
+        !config._retry &&
+        !isCredentialRequest(config) &&
+        navigator.onLine
+      ) {
         config._retry = true;
         try {
           const token = await (refreshPromise || (refreshPromise = refreshAccessToken().finally(() => {
@@ -115,15 +130,18 @@ export function installOffline(api) {
           config.headers.Authorization = `Bearer ${token}`;
           return api(config);
         } catch (refreshError) {
-          localStorage.removeItem('token');
+          endBrowserSession();
           await markAuthRequired(true);
+          if (typeof window !== 'undefined' && !PUBLIC_PATHS.includes(window.location.pathname)) {
+            window.location.replace('/');
+          }
           return Promise.reject(refreshError);
         }
       }
 
       const localWriteRejected = isLocalRecordRequest(config) && status === 400;
       const partyBalanceFailed = isPartyBalanceRequest(config) && status >= 400;
-      if (config && !config.skipOffline && (!error.response || !navigator.onLine || localWriteRejected || partyBalanceFailed)) {
+      if (config && !config.skipOffline && !config.authCheck && (!error.response || !navigator.onLine || localWriteRejected || partyBalanceFailed)) {
         try {
           const offline = await offlineResult(config);
           if (offline) return offline;

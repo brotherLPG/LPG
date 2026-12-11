@@ -132,7 +132,7 @@ function Dashboard() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-gray-800">
+    <div className="min-h-full w-full min-w-0 overflow-x-hidden bg-slate-50 dark:bg-gray-800">
       <div className="w-full px-4 py-6 md:px-6 lg:px-8">
         <div className="mb-1 text-sm text-slate-400 dark:text-gray-500">
           <span
@@ -148,7 +148,7 @@ function Dashboard() {
         <SyncStatus />
         <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h1 className="text-[28px] font-bold tracking-tight text-slate-800 dark:text-gray-100">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-800 dark:text-gray-100 sm:text-[28px]">
               {overview?.title || "Operations Overview"}
             </h1>
             <p className="mt-1 text-sm text-tertiary">
@@ -205,7 +205,7 @@ function Dashboard() {
                     {card.label}
                   </p>
                   <p
-                    className={`truncate text-xl font-bold tracking-tight ${card.valueClass}`}
+                    className={`break-words text-lg font-bold tracking-tight sm:text-xl ${card.valueClass}`}
                   >
                     {card.value}
                   </p>
@@ -227,7 +227,7 @@ function Dashboard() {
         </div>
 
         <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <div className="xl:col-span-2">
+          <div className="min-w-0 xl:col-span-2">
             <SalesPaymentTrend trend={overview?.salesPaymentTrend} />
           </div>
 

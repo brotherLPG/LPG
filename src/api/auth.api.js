@@ -6,10 +6,11 @@ export const loginUser = async data => {
   return response.data
 }
 
-export const getCurrentUser = async () => {
+export const getCurrentUser = async ({ authCheck = false } = {}) => {
   const refreshToken = localStorage.getItem('refreshToken')
   const response = await api.get('/auth/me', {
-    data: { refreshToken }
+    data: { refreshToken },
+    authCheck,
   })
 
   return response.data

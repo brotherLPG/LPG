@@ -21,6 +21,7 @@ import {
   FileText,
   Sun,
   Moon,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -209,10 +210,11 @@ const isMenuItemActive = (item, pathname) => {
   });
 };
 
-const Sidebar = () => {
+const Sidebar = ({ isOpen = false, onClose }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
   const profileMenuRef = useRef(null);
   const { isDark, toggleTheme } = useTheme();
   const {
@@ -271,30 +273,82 @@ const Sidebar = () => {
 
   const handleSignOut = () => {
     endBrowserSession();
+    onClose?.();
     navigate("/");
   };
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose?.();
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktop(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  const hiddenFromMobile = !isDesktop && !isOpen;
+
   return (
-    <div className="h-screen flex flex-col w-60 shadow-2xl overflow-hidden transition-all duration-300 ease-in-out bg-gradient-primary-vertical">
+    <>
+    <button
+      type="button"
+      aria-label="Close navigation"
+      tabIndex={isOpen ? 0 : -1}
+      onClick={onClose}
+      className={`fixed inset-0 z-[60] bg-slate-950/55 backdrop-blur-[2px] transition-opacity duration-300 lg:hidden ${
+        isOpen ? "opacity-100" : "pointer-events-none opacity-0"
+      }`}
+    />
+    <aside
+      id="app-sidebar"
+      role={isDesktop ? "navigation" : "dialog"}
+      aria-modal={!isDesktop && isOpen ? true : undefined}
+      aria-label="Main navigation"
+      aria-hidden={hiddenFromMobile}
+      inert={hiddenFromMobile ? true : undefined}
+      className={`fixed inset-y-0 left-0 z-[70] flex h-dvh w-72 max-w-[86vw] flex-col overflow-hidden bg-gradient-primary-vertical shadow-2xl transition-transform duration-300 ease-out lg:static lg:z-auto lg:h-screen lg:w-60 lg:max-w-none lg:translate-x-0 ${
+        isOpen ? "translate-x-0" : "-translate-x-full"
+      }`}
+    >
       {/* Logo Section */}
       <div className="p-3 border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-1">
-          <div className="bg-white/20 p-1 rounded-xl backdrop-blur-sm">
+        <div className="flex items-center gap-2">
+          <div className="bg-white/20 p-1 rounded-xl backdrop-blur-sm shrink-0">
             <img src={logo} alt="Logo" className="h-12 w-12 border rounded-sm" />
           </div>
-          <div>
-            <h1 className="text-white text-lg font-bold">Brother LPG</h1>
-            <p className="text-white/50 text-xs">ERP Management System</p>
+          <div className="min-w-0">
+            <h1 className="truncate text-white text-lg font-bold">Brother LPG</h1>
+            <p className="truncate text-white/50 text-xs">ERP Management System</p>
             <SyncBadge />
           </div>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/15 hover:text-white"
-          >
-            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+          <div className="ml-auto flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close navigation"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/15 hover:text-white lg:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -314,6 +368,7 @@ const Sidebar = () => {
                 <li key={item.path}>
                   <Link
                     to={item.path}
+                    onClick={onClose}
                     className={`flex items-center px-4 py-3 rounded-lg transition-all duration-200 group ${
                       isActive
                         ? "bg-white/15 text-white"
@@ -353,6 +408,7 @@ const Sidebar = () => {
                 type="button"
                 onClick={() => {
                   setIsProfileMenuOpen(false);
+                  onClose?.();
                   navigate("/settings");
                 }}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 dark:text-gray-300 transition-colors hover:bg-slate-50 dark:hover:bg-gray-800"
@@ -364,6 +420,7 @@ const Sidebar = () => {
                 type="button"
                 onClick={() => {
                   setIsProfileMenuOpen(false);
+                  onClose?.();
                   navigate("/notifications");
                 }}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 dark:text-gray-300 transition-colors hover:bg-slate-50 dark:hover:bg-gray-800"
@@ -400,7 +457,8 @@ const Sidebar = () => {
           />
         </button>
       </div>
-    </div>
+    </aside>
+    </>
   );
 };
 

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 const Dashboard = lazy(() => import('../Pages/Dashboard/Dashboard'));
 const Events = lazy(() => import('../Pages/Events/Events'));
 const Reports = lazy(() => import('../Pages/Reports/Reports'));
@@ -86,13 +86,14 @@ const PaymentDetails = lazy(() => import('../Pages/Payments/PaymentDetails'));
 function PageRouter() {
   // Router container
   return (
-    <div className="flex-1 overflow-y-auto pb-44">
+    <div id="app-content" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-44">
       <Suspense fallback={<div className="flex min-h-[40vh] w-full items-center justify-center"><p className="text-sm text-slate-500">Loading page...</p></div>}>
       <Routes>
         {/* Public Route */}
         <Route path="/" element={<Login />} />
         {/* <Route path="/login" element={<Login />} /> */}
         <Route path="/Dashboard" element={<Dashboard />} />
+        <Route path="/dashboard" element={<Navigate to="/Dashboard" replace />} />
         <Route path="/users-roles" element={<UsersRoles />} />
         <Route path="/users-roles/add-user" element={<AddUser />} />
         <Route path="/users-roles/add-role" element={<AddRole />} />

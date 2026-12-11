@@ -98,7 +98,7 @@ function SalesPaymentTrend({ trend }) {
         );
 
   return (
-    <div className="h-full rounded-2xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 shadow-sm">
+    <div className="h-full min-w-0 overflow-hidden rounded-2xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm sm:p-5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-[16px] font-bold text-BLUE-dark">
@@ -126,12 +126,12 @@ function SalesPaymentTrend({ trend }) {
         </div>
       ) : (
         <div
-          className="relative w-full overflow-x-auto"
+          className="relative w-full min-w-0 overflow-hidden"
           onMouseLeave={() => setHoveredIndex(null)}
         >
           <svg
             viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            className="h-72 w-full min-w-150"
+            className="h-auto max-h-72 w-full"
             role="img"
             aria-label="Sales and received payment trend"
           >

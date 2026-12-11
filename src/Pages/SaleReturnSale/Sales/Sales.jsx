@@ -534,7 +534,7 @@ function Sales() {
   ];
 
   return (
-    <main className="min-h-full bg-[#F8FAFC] dark:bg-gray-950 p-4 sm:p-6 lg:p-8">
+    <main className="min-h-full min-w-0 overflow-x-hidden bg-[#F8FAFC] dark:bg-gray-950 p-4 sm:p-6 lg:p-8">
       <section>
         {/* Header & Breadcrumbs */}
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -562,12 +562,12 @@ function Sales() {
                 : "Track and manage customer returns and credit notes"}
             </p>
           </div>
-          <div className="flex gap-3">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:gap-3">
             {activeTab === "sales" && can("sales", "create") && (
               <button
                 type="button"
                 onClick={() => navigate("/sales/add")}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#008951] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#007545]"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#008951] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#007545] sm:w-auto"
               >
                 <CirclePlus className="h-4 w-4" strokeWidth={3} /> Add Sales
               </button>
@@ -576,7 +576,7 @@ function Sales() {
               <button
                 type="button"
                 onClick={() => navigate("/sales/return")}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-bg-blue px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-orange-600"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-bg-blue px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-orange-600 sm:w-auto"
               >
                 <ArrowLeft className="h-4 w-4 rotate-180" /> Create Return
               </button>
@@ -647,7 +647,7 @@ function Sales() {
                     {card.label}
                   </p>
                   <p
-                    className={`mt-2.5 text-[1.7rem] font-semibold leading-none tracking-tight tabular-nums ${card.valueClass}`}
+                    className={`mt-2.5 break-words text-xl font-semibold leading-none tracking-tight tabular-nums sm:text-[1.7rem] ${card.valueClass}`}
                   >
                     {formatMoney(card.amount)}
                   </p>
@@ -661,7 +661,7 @@ function Sales() {
             {/* Filters */}
             <div className="mb-6 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-center">
-                <label className="relative flex-1 col-span-2">
+                <label className="relative col-span-1 sm:col-span-2">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-gray-500 h-4 w-4" />
                   <input
                     value={searchTerm}
@@ -752,7 +752,7 @@ function Sales() {
             </div>
 
             {/* Table */}
-            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm">
               <GlobalTable
                 columns={salesColumns}
                 data={sales}

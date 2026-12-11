@@ -106,7 +106,7 @@ const GlobalTable = ({
   return (
     <Table
       aria-label={ariaLabel}
-      className={`px-3 pb-3 pt-2 bg-white dark:bg-gray-900 ${className} w-full  h-88 max-h-88 overflow-auto `}
+      className={`min-w-0 w-full overflow-auto bg-white px-3 pb-3 pt-2 dark:bg-gray-900 ${className} h-88 max-h-88`}
     >
       <Table.ScrollContainer className="overflow-x-auto">
         <Table.Content className="min-w-300">
@@ -181,7 +181,7 @@ const GlobalTable = ({
       {/* Pagination OUTSIDE Table.Content */}
       {pagination && data.length > 0 && (
         <Table.Footer>
-          <Pagination size="sm">
+          <Pagination size="sm" className="max-w-full overflow-x-auto">
             <Pagination.Summary>
               {start} to {end} of {effectiveTotal} results
             </Pagination.Summary>

@@ -5,8 +5,9 @@ import loginpimage from "../../assets/Images/loginpage.jpg";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "../../utils/GlobalToast";
 import { useLogin } from "../../queries/auth/auth.queries";
+import { getCurrentUser } from "../../api/auth.api";
 import { useTheme } from "../../contexts/ThemeContext";
-import { hasOfflineProfile, saveOfflineVerifier, unlockOffline } from "../../offline/session";
+import { endBrowserSession, hasOfflineProfile, saveOfflineVerifier, unlockOffline } from "../../offline/session";
 import { afterOnlineLogin } from "../../offline/httpOffline";
 
 function Login() {
@@ -17,10 +18,57 @@ function Login() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [canUnlockOffline, setCanUnlockOffline] = useState(false);
+  const [restoringSession, setRestoringSession] = useState(() =>
+    Boolean(localStorage.getItem("token") || localStorage.getItem("refreshToken"))
+  );
 
   useEffect(() => {
     hasOfflineProfile().then(setCanUnlockOffline);
   }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    const refreshToken = localStorage.getItem("refreshToken");
+    if (!token && !refreshToken) return undefined;
+
+    let cancelled = false;
+    let leaving = false;
+
+    const openDashboard = () => {
+      if (cancelled) return false;
+      if (!localStorage.getItem("token") && !localStorage.getItem("refreshToken")) return false;
+      leaving = true;
+      navigate("/Dashboard", { replace: true });
+      return true;
+    };
+
+    (async () => {
+      try {
+        if (navigator.onLine) {
+          await Promise.race([
+            getCurrentUser({ authCheck: true }),
+            new Promise((_, reject) => {
+              window.setTimeout(() => reject(new Error("timeout")), 8000);
+            }),
+          ]);
+        }
+        openDashboard();
+      } catch (error) {
+        const status = error?.response?.status;
+        if (status === 401 || status === 403) {
+          endBrowserSession();
+          return;
+        }
+        openDashboard();
+      } finally {
+        if (!cancelled && !leaving) setRestoringSession(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate]);
   const [form, setForm] = useState({
     emailAddress: "",
     password: "",
@@ -42,7 +90,7 @@ function Login() {
         toast.error(unlocked.message);
         return;
       }
-      navigate("/dashboard");
+      navigate("/Dashboard", { replace: true });
       toast.success("Offline session unlocked.");
       return;
     }
@@ -56,7 +104,7 @@ function Login() {
           user,
         });
         afterOnlineLogin();
-        navigate("/dashboard");
+        navigate("/Dashboard", { replace: true });
         toast.success("Login successful!");
       },
       onError:(error)=>{
@@ -64,6 +112,17 @@ function Login() {
       }
     });
   };
+
+  if (restoringSession) {
+    return (
+      <main className="flex min-h-screen w-full items-center justify-center bg-white dark:bg-gray-900">
+        <div className="flex items-center gap-3 text-sm font-medium text-slate-500 dark:text-gray-400">
+          <LoaderCircle className="h-5 w-5 animate-spin text-blue-600" />
+          Checking your session...
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="flex min-h-screen w-full bg-white dark:bg-gray-900">

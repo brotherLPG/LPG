@@ -115,7 +115,7 @@ function Returnsales() {
       {/* Filters */}
       <div className="mb-6 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-center">
-          <label className="relative flex-1 col-span-2">
+          <label className="relative col-span-1 sm:col-span-2">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-gray-500 h-4 w-4" />
             <input
               value={searchTerm}
@@ -144,7 +144,7 @@ function Returnsales() {
       </div>
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm">
+      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm">
         <GlobalTable
           columns={returnSalesColumns}
           data={returnSales}
